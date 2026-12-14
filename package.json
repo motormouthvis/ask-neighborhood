@@ -1,0 +1,21 @@
+{
+  "name": "ask-neighborhood",
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Ask the Neighborhood: an embeddable neighborhood Q&A card (Astro + Netlify Function) powered by the Dream Neighborhood data API.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "node scripts/build-embed.mjs && astro build",
+    "preview": "astro preview",
+    "build:embed": "node scripts/build-embed.mjs"
+  },
+  "dependencies": {
+    "astro": "^5.6.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.17",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.0.17"
+  }
+}

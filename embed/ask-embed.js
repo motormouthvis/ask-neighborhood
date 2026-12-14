@@ -1,0 +1,708 @@
+// Ask Dream Neighborhood — embeddable prototype.
+//
+//   <script src="https://YOUR-SITE.example/embed/ask.js" async></script>
+//
+// Optional settings, set on the script tag (all default to on; "false", "0",
+// "no" or "off", in any case, turn one off):
+//   data-chips="false"        hide the topic chips
+//   data-auto-detect="false"  don't read the address from the host page
+//                             (a data-address on the tag is still honoured;
+//                             otherwise the buyer types the address)
+//   data-controls="false"     hide the whole chip bar: Summary/Clear, the topic
+//                             chips and the settings chip (data-show-controls
+//                             works too)
+//
+// Finds the listing address on the host page with Dream Neighborhood's own
+// address detector (v7, downloaded at build time; see scripts/build-embed.mjs), then renders an "ask about this
+// home" box inside a Shadow DOM so host-page CSS can't leak in or out.
+// Under the box sit question chips that remember which topics this buyer asks
+// about, in a small first-party cookie on the host site (dn_ask_topics).
+// Questions go to /api/ask on the script's own origin; the API key never
+// leaves the server.
+import { detectPageAddress } from "../vendor/address-detector/detect-address.js";
+
+(function () {
+  "use strict";
+  if (window.__dnAskEmbedLoaded) return;
+  window.__dnAskEmbedLoaded = true;
+
+  const script =
+    document.currentScript ||
+    Array.from(document.scripts).find((s) => /\/embed\/ask\.js(\?|$)/.test(s.src || ""));
+  const apiBase = (script && script.src ? new URL(script.src).origin : window.location.origin);
+  const ENDPOINT = apiBase + "/api/ask";
+
+  // ---------- styles (scoped to the shadow root) ----------
+  const CSS = `
+:host { all: initial; display: block; contain: content; }
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.dn { letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none; text-decoration: none; font-style: normal; font-weight: 400; font-variant: normal; white-space: normal; direction: ltr; visibility: visible; font-family: "Urbanist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #14201d; line-height: 1.45; -webkit-font-smoothing: antialiased; text-align: left; font-size: 16px; }
+.dn button, .dn input { font-family: inherit; }
+.card { background: #fff; border: 1px solid rgba(20,32,29,.1); border-radius: 24px; box-shadow: 0 18px 40px -24px rgba(20,32,29,.45); overflow: hidden; max-width: 100%; }
+.head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 20px 20px 0; }
+.eyebrow { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: #3b5550; }
+h2 { margin: 6px 0 0; font-family: "Fraunces", ui-serif, Georgia, serif; font-weight: 500; font-size: 22px; letter-spacing: -.01em; color: #14201d; }
+.addr { margin: 4px 0 0; font-size: 13px; color: #6b7a72; }
+.addr b { color: #38463f; font-weight: 600; }
+.body { padding: 16px 20px 18px; }
+.row { display: flex; align-items: flex-start; gap: 12px; }
+form { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; background: #f1ece1; border: 1px solid rgba(20,32,29,.12); border-radius: 999px; padding: 6px 6px 6px 18px; transition: border-color .15s; }
+form:focus-within { border-color: #3b5550; }
+input[type=text] { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 16px; color: #14201d; padding: 9px 0; }
+input[type=text]::placeholder { color: #6b7a72; opacity: 1; }
+.send { flex: none; width: 40px; height: 40px; border-radius: 999px; border: 0; background: #3b5550; color: #fff; display: grid; place-items: center; cursor: pointer; transition: background .15s; }
+.send:hover { background: #2a3e3a; }
+.send:disabled { opacity: .5; cursor: default; }
+.send:focus-visible, .chip:focus-visible, .nav button:focus-visible, .clear:focus-visible { outline: 2px solid #5c7a72; outline-offset: 3px; }
+.hint { margin: 8px 0 0 18px; font-size: 12px; color: #6b7a72; }
+.hint strong { font-weight: 600; }
+@keyframes pulse { 50% { opacity: .35; } }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; line-height: 1; border: 1px solid rgba(20,32,29,.14); background: #fff; border-radius: 999px; padding: 0 12px; font-size: 12px; font-weight: 500; color: #38463f; cursor: pointer; }
+/* Toggle chips: the label and "Clear" share one grid cell, so a chip never changes size. */
+.chip.tg { display: inline-grid; place-items: center; }
+.chip.tg > span { grid-area: 1 / 1; white-space: nowrap; }
+.chip.tg > .cx, .chip.tg.act > .cl { visibility: hidden; }
+.chip.tg.act > .cx { visibility: visible; }
+.chip.tg > .cl.gl { display: inline-flex; align-items: center; gap: 6px; }
+.chip.tg.act { border-color: #3b5550; color: #3b5550; }
+.chipwrap { position: relative; }
+.chip:hover { border-color: #3b5550; color: #3b5550; }
+.chip:disabled { opacity: .55; cursor: default; }
+.clear { border: 0; background: none; padding: 4px 2px; font-size: 11px; color: #6b7a72; text-decoration: underline; cursor: pointer; }
+.clear:hover { color: #3b5550; }
+.panel { margin-top: 16px; border: 1px solid rgba(20,32,29,.1); border-radius: 18px; background: #fbf9f4; }
+.nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid rgba(20,32,29,.08); }
+.nav button { flex: none; width: 34px; height: 34px; border-radius: 999px; border: 1px solid rgba(20,32,29,.14); background: #fff; color: #3b5550; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.nav button:hover:not(:disabled) { border-color: #3b5550; }
+.nav button:disabled { opacity: .35; cursor: default; }
+.count { font-size: 12px; font-weight: 600; color: #38463f; font-variant-numeric: tabular-nums; }
+.view { max-height: min(460px, 62vh); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.status { margin: 14px 0 0; font-size: 13px; color: #6b7a72; }
+.status.err { color: #a2453b; }
+.q { align-self: flex-end; flex: none; max-width: 88%; background: #3b5550; color: #fff; border-radius: 18px 18px 4px 18px; padding: 10px 14px; font-size: 14px; overflow-wrap: anywhere; }
+.a { flex: none; background: #f6f2e9; border-radius: 4px 18px 18px 18px; padding: 12px 14px; font-size: 14px; line-height: 1.5; color: #38463f; min-width: 0; }
+.a .t { margin: 0; font-weight: 600; color: #14201d; }
+.a .x { margin: 4px 0 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+.fact { background: #fff; border-radius: 12px; padding: 8px 12px; min-width: 0; }
+.fact .l { font-size: 11px; color: #6b7a72; } .fact .v { font-size: 13px; font-weight: 600; color: #14201d; overflow-wrap: anywhere; } .fact .s { font-size: 11px; color: #6b7a72; }
+.scroll { margin-top: 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table { width: 100%; min-width: 30rem; border-collapse: separate; border-spacing: 0; text-align: left; font-size: 12px; }
+th, td { padding: 8px; vertical-align: top; border-top: 1px solid rgba(20,32,29,.1); }
+thead th { border-top: 0; vertical-align: bottom; font-weight: 600; color: #14201d; }
+tbody th { font-weight: 500; color: #6b7a72; white-space: nowrap; }
+.src { margin: 10px 0 0; font-size: 11px; line-height: 1.4; color: #6b7a72; }
+.pending { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #6b7a72; }
+.pending i { font-style: normal; animation: pulse 1.2s infinite; }
+.pending i:nth-of-type(2) { animation-delay: .15s; } .pending i:nth-of-type(3) { animation-delay: .3s; }
+.foot { border-top: 1px solid rgba(20,32,29,.08); padding: 10px 20px; font-size: 11px; color: #6b7a72; }
+.foot a { color: #3b5550; }
+.dn { container-type: inline-size; }
+.head { position: relative; }
+.hl { flex: 1 1 220px; min-width: 0; }
+.sw:focus-visible, .plus:focus-visible, .xb:focus-visible, .forget:focus-visible, .link:focus-visible { outline: 2px solid #5c7a72; outline-offset: 3px; }
+/* Preferences opens inline under the chip bar, in the same spot answers show. */
+.pop { margin-top: 16px; border: 1px solid rgba(20,32,29,.1); border-radius: 18px; background: #fbf9f4; padding: 14px 16px; }
+.poph { margin: 0 0 10px; font-size: 13px; font-weight: 700; color: #14201d; }
+.pref { background: #fff; border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: #38463f; }
+.sw { position: relative; flex: none; width: 44px; height: 26px; border-radius: 999px; border: 0; padding: 0; background: #3b5550; cursor: pointer; transition: background .15s; }
+.sw[aria-checked=false] { background: rgba(20,32,29,.25); }
+.sw i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .15s; }
+.sw[aria-checked=true] i { transform: translateX(18px); }
+.forget { margin-top: 12px; border: 0; background: none; padding: 0; font-size: 12px; color: #6b7a72; text-decoration: underline; cursor: pointer; }
+.forget:hover { color: #3b5550; }
+.addrline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.link { border: 0; background: none; padding: 0; font-size: 12px; color: #6b7a72; text-decoration: underline; cursor: pointer; margin-top: 4px; }
+.link:hover { color: #3b5550; }
+.plus { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin: 2px 0 -6px -4px; border: 0; background: none; color: #6b7a72; border-radius: 6px; padding: 0 4px; font-size: 12px; font-weight: 400; cursor: pointer; }
+.plus:hover { color: #3b5550; text-decoration: underline; text-underline-offset: 3px; }
+.xb { flex: none; width: 24px; height: 24px; border-radius: 999px; border: 1px solid rgba(20,32,29,.14); background: #fff; color: #6b7a72; font-size: 16px; line-height: 1; padding: 0; cursor: pointer; display: inline-grid; place-items: center; }
+.xb:hover { border-color: #3b5550; color: #3b5550; }
+.cmpform { margin-top: 8px; padding: 3px 4px 3px 14px; gap: 6px; }
+.cmpform input[type=text] { font-size: 14px; padding: 6px 0; }
+.cmpform .send { width: 30px; height: 30px; }
+.cols { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.colw { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.tag { margin: 0; font-size: 13px; font-weight: 600; color: #3b5550; }
+@container (min-width: 600px) { .cols { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 520px) { .head, .body { padding-left: 16px; padding-right: 16px; } h2 { font-size: 20px; } .view { padding: 12px; } .foot { padding: 10px 16px; } }
+@media (prefers-reduced-motion: reduce) { .pending i { animation: none; } }
+`;
+
+  const ICON_SEND = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+  const ICON_SPARK = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></svg>';
+  const ICON_PREV = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
+  const ICON_NEXT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+
+  const h = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+
+  // ---------- remembered topics (first-party cookie on the host page) ----------
+  // Stores only a count per topic and the last few question texts. Nothing
+  // demographic, and nothing the Ask function redirected for Fair Housing.
+  const COOKIE = "dn_ask_topics";
+  const COOKIE_MAX = 1000; // bytes, encoded
+  // Chip priority follows the Dream Neighborhood widget's own tab strip:
+  // Map and Summary, Demographics (Education & Employment, Crime, City
+  // Information), Schools, Housing & Market Trends, Commutes, Walk & Bike,
+  // What's Nearby. Widget screens with no Dream Neighborhood Data behind them
+  // (Population & Age, Politics, Commutes, Walk & Bike) have no chip. Topics
+  // the widget doesn't have (hazard risk, similar, compare) come after it.
+  const TOPIC_IDS = ["summary", "people", "safety", "history", "schools", "market", "amenities", "risk", "similar"];
+  const CHIPS_SHOWN = 6; // the rest sit behind "More"
+  // Same keyword categories as /api/ask, used only when the server doesn't say.
+  const TOPIC_RE = {
+    summary: /\bsummar(y|ies|ize|ise)\b|\boverview\b|snapshot|at a glance|big picture/i,
+    people: /income|earn|educat|degree|college|employ|jobs?\b/i,
+    schools: /school|elementary|kindergarten|education|teacher|district/i,
+    safety: /crime|safe|safety|danger|violent|theft|burglar|police/i,
+    risk: /flood|fire|wildfire|climate|risk|hazard|heat|storm|wind|insurance|natural disaster/i,
+    market: /price|market|sell|sold|value|worth|days on market|inventory|bidding|over asking|list price/i,
+    amenities: /grocery|groceries|coffee|restaurant|food|eat|park|gym|fitness|pharmacy|hospital|daycare|preschool|shop|errand|nearby|close to|walkab/i,
+    history: /history|historic|founded|famous|notable|fun fact|story|past/i,
+    similar: /similar|neighbou?rhoods? like|areas? like|places? like|like this (one|neighbou?rhood|area|place)|comparable/i,
+  };
+  const SENSITIVE = /\b(race|racial|ethnic\w*|white|black|african|asian|hispanic|latin[oax]|jewish|muslim|religio\w*|church|mosque|synagogue|immigra\w*|national origin|nationality|language|gender|male|female|men|women|gay|lgbt\w*|elderly|retirees|families|kids|children|disab\w*|demograph\w*|who lives|diversity|diverse|people)\b/i;
+
+  function readTopics() {
+    try {
+      const m = document.cookie.match(/(?:^|;\s*)dn_ask_topics=([^;]*)/);
+      if (!m) return { t: {}, q: [] };
+      const o = JSON.parse(decodeURIComponent(m[1]));
+      const t = {};
+      // "overview" was the Summary chip's old name; carry its count over.
+      if (o && o.t && Number.isFinite(o.t.overview) && !Number.isFinite(o.t.summary)) o.t.summary = o.t.overview;
+      for (const k of TOPIC_IDS) if (o && o.t && Number.isFinite(o.t[k]) && o.t[k] > 0) t[k] = Math.min(999, Math.floor(o.t[k]));
+      const q = Array.isArray(o && o.q) ? o.q.filter((x) => typeof x === "string").slice(-3) : [];
+      return { t, q };
+    } catch (e) {
+      return { t: {}, q: [] };
+    }
+  }
+  function writeTopics(data) {
+    const attrs = "; Max-Age=" + 180 * 24 * 3600 + "; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+    const o = { v: 1, t: data.t, q: data.q.slice(-3) };
+    let val = encodeURIComponent(JSON.stringify(o));
+    while (val.length > COOKIE_MAX && o.q.length) { o.q.shift(); val = encodeURIComponent(JSON.stringify(o)); }
+    if (val.length > COOKIE_MAX) return;
+    try { document.cookie = COOKIE + "=" + val + attrs; } catch (e) {}
+  }
+  function clearTopics() {
+    const attrs = "; Max-Age=0; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+    try { document.cookie = COOKIE + "=" + attrs; } catch (e) {}
+  }
+  function remember(question, topics) {
+    if (!topics.length || SENSITIVE.test(question)) return;
+    const data = readTopics();
+    topics.forEach((k) => { data.t[k] = (data.t[k] || 0) + 1; });
+    const qq = question.replace(/\s+/g, " ").trim().slice(0, 80);
+    data.q = data.q.filter((x) => x !== qq).concat(qq).slice(-3);
+    writeTopics(data);
+  }
+
+  // ---------- settings (set on the script tag or the [data-dn-ask] element) ----------
+  // Each defaults to on. "false", "0", "no" or "off" (any case) turn one off.
+  const OFF_RE = /^(false|0|no|off)$/i;
+
+  // ---------- mount point ----------
+  // Manual override + placement: <div data-dn-ask data-address="…"></div>,
+  // or data-address="…" on the script tag. With neither, we render right
+  // after the script tag and auto-detect (unless data-auto-detect="false").
+  const container = document.querySelector("[data-dn-ask]");
+  function flag(names) {
+    for (const holder of [container, script]) {
+      if (!holder) continue;
+      for (const n of names) {
+        if (holder.hasAttribute(n)) return !OFF_RE.test((holder.getAttribute(n) || "").trim());
+      }
+    }
+    return true;
+  }
+  const FLAG_CHIPS = flag(["data-chips"]);
+  const FLAG_AUTO = flag(["data-auto-detect"]);
+  const FLAG_CONTROLS = flag(["data-controls", "data-show-controls"]);
+
+  let host;
+  if (container) {
+    host = container;
+  } else {
+    host = document.createElement("div");
+    if (script && script.parentNode) script.parentNode.insertBefore(host, script.nextSibling);
+    else document.body.appendChild(host);
+  }
+  const manual = ((container && container.getAttribute("data-address")) || (script && script.getAttribute("data-address")) || "").trim();
+
+  // Buyer preferences, kept in this browser only. Add new ones here later.
+  const PREFS_KEY = "dn_ask_prefs";
+  // Topic chips always show. Drop the old saved "Show topic chips" setting so it can't hide them.
+  (function dropOldChipsPref() {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (raw == null) return;
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== "object") { localStorage.removeItem(PREFS_KEY); return; }
+      delete o.chips;
+      const rest = Object.keys(o).filter((k) => k !== "v");
+      if (rest.length) localStorage.setItem(PREFS_KEY, JSON.stringify(o)); else localStorage.removeItem(PREFS_KEY);
+    } catch (e) { try { localStorage.removeItem(PREFS_KEY); } catch (e2) {} }
+  })();
+  // Topic chips always show whenever the site allows them and controls are on.
+  const chipsOn = () => FLAG_CHIPS && FLAG_CONTROLS;
+  const hasGear = FLAG_CONTROLS && FLAG_CHIPS;
+
+  const root = host.attachShadow({ mode: "open" });
+  const style = document.createElement("style");
+  style.textContent = CSS;
+  const wrap = h("div", "dn");
+  root.append(style, wrap);
+
+  const ICON_GEAR = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
+  const popHtml = hasGear
+    ? '<div class="pop" id="dn-prefs" data-pop hidden role="region" aria-label="Preferences"><p class="poph">Preferences</p>' +
+      '<button type="button" class="forget" data-forget>Forget the topics I\'ve asked about</button></div>'
+    : "";
+
+  wrap.innerHTML =
+    '<section class="card" aria-labelledby="t">' +
+    '<div class="head"><div class="hl">' +
+    '<span class="eyebrow">' + ICON_SPARK + ' Dream Neighborhood Data</span>' +
+    '<h2 id="t">Ask about this home or neighborhood</h2>' +
+    '<div class="addrline"><p class="addr" data-addr>' + (FLAG_AUTO || manual ? "Looking for the address on this page…" : "Enter the home\'s address to get started.") + '</p>' +
+    '<button type="button" class="link" data-change hidden>change</button></div>' +
+    '<button type="button" class="plus" data-cmp-add hidden title="Compare with another address">+ Compare with another home</button>' +
+    '<form class="cmpform" data-cmp-form hidden><label for="q2" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Second address</label>' +
+    '<input id="q2" type="text" data-cmp-input maxlength="200" autocomplete="off" placeholder="Address to compare with…" />' +
+    '<button class="send" type="submit" aria-label="Add address to compare" title="Add">' + ICON_SEND + '</button>' +
+    '<button type="button" class="xb" data-cmp-cancel aria-label="Cancel" title="Cancel">&times;</button></form>' +
+    '<div data-addr2 hidden style="margin-top:8px"><div class="addrline"><p class="addr" style="margin:0">Comparing with <b data-addr2-text></b></p>' +
+    '<button type="button" class="xb" data-cmp-remove aria-label="Remove second address" title="Remove second address">&times;</button></div>' +
+    '</div>' +
+    '</div></div>' +
+    '<div class="body">' +
+    '<form data-form><label class="sr" for="q" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Your question</label>' +
+    '<input id="q" type="text" data-input maxlength="300" autocomplete="off" placeholder="Ask about this home or neighborhood…" />' +
+    '<button class="send" type="submit" aria-label="Send question" title="Send" data-send>' + ICON_SEND + '</button></form>' +
+    '<p class="hint" data-hint>Ask anything about this home or neighborhood.</p>' +
+    '<div class="chipwrap"><div class="chips" data-chips hidden></div></div>' + popHtml +
+    '<p class="status" data-status hidden></p>' +
+    '<div class="panel" data-panel hidden><div class="nav">' +
+    '<button type="button" data-prev aria-label="Earlier answer" title="Earlier answer">' + ICON_PREV + '</button>' +
+    '<span class="count" data-count aria-live="polite"></span>' +
+    '<button type="button" data-next aria-label="Newer answer" title="Newer answer">' + ICON_NEXT + '</button></div>' +
+    '<div class="view" data-view aria-live="polite" tabindex="0"></div></div></div>' +
+    '<div class="foot">Live data from <a href="https://dreamneighborhood.com/pricing/" target="_blank" rel="noopener">Dream Neighborhood Data</a>, an MCP server and API. Prototype.</div>' +
+    '</section>';
+
+  const $ = (sel) => root.querySelector(sel);
+  const addrEl = $("[data-addr]"), form = $("[data-form]"), input = $("[data-input]"), send = $("[data-send]"), hint = $("[data-hint]");
+  const chips = $("[data-chips]"), statusEl = $("[data-status]");
+  const panel = $("[data-panel]"), view = $("[data-view]"), prevBtn = $("[data-prev]"), nextBtn = $("[data-next]"), countEl = $("[data-count]");
+  const changeBtn = $("[data-change]"), cmpAdd = $("[data-cmp-add]"), cmpForm = $("[data-cmp-form]"), cmpInput = $("[data-cmp-input]");
+  const cmpCancel = $("[data-cmp-cancel]"), addr2Row = $("[data-addr2]"), addr2Text = $("[data-addr2-text]"), cmpRemove = $("[data-cmp-remove]");
+  const pop = $("[data-pop]"), forgetBtn = $("[data-forget]");
+  const PLACEHOLDER = window.matchMedia && window.matchMedia("(max-width: 480px)").matches ? "Ask about this home…" : "Ask about this home or neighborhood…";
+  const ADDR_PLACEHOLDER = "Enter a home address, e.g. 123 Main St, City, ST 12345";
+  input.placeholder = PLACEHOLDER;
+
+  let address = "";
+  let address2 = "";
+  let busy = false;
+  let ready = false;
+  let needAddress = false;
+  const entries = []; // [{ el, topic, q }], oldest first
+  let current = -1;
+
+  function setStatus(msg, err) {
+    statusEl.hidden = !msg;
+    statusEl.textContent = msg || "";
+    statusEl.className = "status" + (err ? " err" : "");
+  }
+  const looksLikeAddress = (v) => v.length >= 6 && /\d/.test(v);
+  const ADDR_HELP = "Please enter a street address, for example 123 Main St, City, ST 12345.";
+
+  // ---------- question chips: same words on every listing, no address ----------
+  // [label, question]. Each chip asks /api/ask for its briefing by name, so a
+  // buyer gets the same standard set of facts for every home they look at.
+  const CHIP = {
+    summary: ["Summary", "Give me a summary of this neighborhood."],
+    people: ["Education & employment", "What are education and jobs like here?"],
+    safety: ["Crime", "What's crime like here?"],
+    history: ["City information", "Tell me about this city."],
+    schools: ["Schools", "What are the schools like?"],
+    market: ["Housing & market", "What's the housing market like?"],
+    amenities: ["What's nearby", "What's nearby?"],
+    risk: ["Flood & fire risk", "What's the flood and fire risk?"],
+    similar: ["Similar neighborhoods", "Which neighborhoods are similar to this one?"],
+  };
+  let showAll = false;
+  // Chip order is worked out once (most-asked topics first), so chips never rearrange
+  // themselves while the buyer is using the box. Summary lives in the fixed first slot.
+  let topicOrder = null;
+  function computeOrder() {
+    const { t } = readTopics();
+    const rank = (k) => TOPIC_IDS.indexOf(k);
+    const rest = TOPIC_IDS.filter((k) => k !== "summary");
+    const asked = Object.keys(t).filter((k) => k !== "summary").sort((a, b) => t[b] - t[a] || rank(a) - rank(b));
+    return asked.concat(rest.filter((k) => !asked.includes(k)));
+  }
+  function chipOrder() {
+    if (!topicOrder) topicOrder = computeOrder();
+    return { order: topicOrder };
+  }
+
+  // Settings is a chip like the others: tap it to open Preferences under the bar (where answers
+  // show); while that is open it reads "Clear" in the same slot, and tapping Clear closes it.
+  let settingsOpen = false;
+  function settingsChip() {
+    const active = settingsOpen;
+    const c = h("button", "chip tg" + (active ? " act" : ""));
+    c.type = "button";
+    c.setAttribute("data-chip", "settings");
+    c.setAttribute("data-gear", "");
+    c.setAttribute("data-mode", active ? "clear" : "ask");
+    c.setAttribute("aria-expanded", String(active));
+    c.setAttribute("aria-controls", "dn-prefs");
+    const lab = h("span", "cl gl"), clr = h("span", "cx", "Clear");
+    lab.innerHTML = ICON_GEAR + "<span>Settings</span>";
+    (active ? lab : clr).setAttribute("aria-hidden", "true");
+    c.append(lab, clr);
+    c.title = active ? "Close settings" : "Settings";
+    c.setAttribute("aria-label", active ? "Close settings" : "Settings");
+    c.addEventListener("click", () => setPop(!settingsOpen));
+    return c;
+  }
+  function closePopQuiet() { settingsOpen = false; if (pop) pop.hidden = true; }
+  // One chip: tap it to ask; while its answer is showing it reads "Clear" in the same slot.
+  function toggleChip(key, label, title, active, disabled, onTap) {
+    const c = h("button", "chip tg" + (active ? " act" : ""));
+    c.type = "button";
+    c.setAttribute("data-chip", key);
+    if (key !== "summary" && key !== "compare") c.setAttribute("data-topic", key);
+    if (key === "summary") c.setAttribute("data-anchor", "");
+    c.setAttribute("data-mode", active ? "clear" : "ask");
+    const lab = h("span", "cl", label), clr = h("span", "cx", "Clear");
+    (active ? lab : clr).setAttribute("aria-hidden", "true");
+    c.append(lab, clr);
+    c.title = active ? "Clear the current answer" : title;
+    c.setAttribute("aria-label", active ? "Clear the current answer" : label);
+    c.disabled = disabled;
+    c.addEventListener("click", () => { if (active) clearAll(); else onTap(); });
+    return c;
+  }
+  function renderChips() {
+    const ae = root.activeElement || document.activeElement;
+    const focusedKey = ae && chips.contains(ae) ? ae.getAttribute("data-chip") : null;
+    chips.textContent = "";
+    if (!FLAG_CONTROLS || !ready) { chips.hidden = true; closePopQuiet(); return; }
+    const showTopics = chipsOn();
+    const { order } = chipOrder();
+    const shown = showTopics ? (showAll ? order : order.slice(0, CHIPS_SHOWN - 1)) : [];
+    const showCompare = !!address2;
+    const visible = (showCompare ? ["compare"] : []).concat(["summary"], shown);
+    // The chip for the answer on screen reads "Clear"; a typed question (or a chip not on
+    // screen right now) puts "Clear" in the Summary slot, so there is always a way to clear.
+    const t = entries[current] ? entries[current].topic : undefined;
+    // While Settings is open it is the one chip reading "Clear"; the answer underneath is set aside.
+    const activeKey = settingsOpen || t === undefined ? null : t && visible.includes(t) ? t : "summary";
+    if (showTopics) chips.setAttribute("data-order", ["summary"].concat(order).join(","));
+    if (showCompare) chips.appendChild(toggleChip("compare", "Compare", "Compare both homes side by side", activeKey === "compare", busy, () => ask(CHIP.summary[1], "compare")));
+    // Sites with chips turned off keep a single Clear in this slot.
+    const sumActive = activeKey === "summary" || !FLAG_CHIPS;
+    chips.appendChild(toggleChip("summary", CHIP.summary[0], "Give me a summary of this neighborhood", sumActive, busy || (sumActive && !entries.length), () => ask(CHIP.summary[1], "summary")));
+    for (const id of shown) {
+      const [label, q] = CHIP[id];
+      chips.appendChild(toggleChip(id, label, q, activeKey === id, busy, () => ask(q, id)));
+    }
+    if (showTopics && order.length > CHIPS_SHOWN - 1) {
+      const more = h("button", "clear", showAll ? "fewer" : "more");
+      more.type = "button";
+      more.setAttribute("data-more", "");
+      more.setAttribute("aria-expanded", String(showAll));
+      more.addEventListener("click", () => { showAll = !showAll; renderChips(); });
+      chips.appendChild(more);
+    }
+    if (hasGear && pop) chips.appendChild(settingsChip());
+    chips.hidden = false;
+    if (focusedKey) { const f = chips.querySelector('[data-chip="' + focusedKey + '"]'); if (f) f.focus(); }
+  }
+
+  // ---------- settings gear ----------
+  function setPop(open) {
+    if (!pop || !hasGear) return;
+    settingsOpen = open;
+    pop.hidden = !open;
+    // Preferences and answers share the space under the bar: one at a time.
+    panel.hidden = open || !entries.length;
+    renderChips();
+  }
+  if (hasGear && pop) {
+    root.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && settingsOpen) { setPop(false); const g = chips.querySelector('[data-chip="settings"]'); if (g) g.focus(); }
+    });
+    forgetBtn.addEventListener("click", () => { clearTopics(); topicOrder = null; renderChips(); });
+  }
+
+  // ---------- address: manual override first, else the DN detector, else the buyer types it ----------
+  function setAddress(a, how) {
+    address = a;
+    ready = true;
+    needAddress = false;
+    addrEl.textContent = "";
+    const b = h("b", "", a);
+    addrEl.append("Asking about ", b, how === "manual" ? " (set by the site)" : "");
+    changeBtn.hidden = how !== "typed";
+    hint.textContent = "Ask anything about this home or neighborhood.";
+    input.placeholder = PLACEHOLDER;
+    input.disabled = false;
+    setStatus("");
+    cmpAdd.hidden = !!address2 || !cmpForm.hidden;
+    renderChips();
+  }
+  function wantAddress() {
+    needAddress = true;
+    ready = false;
+    address = "";
+    addrEl.textContent = "Enter the home's address to get started.";
+    changeBtn.hidden = true;
+    hint.textContent = "Type the street address, then ask your question.";
+    input.placeholder = ADDR_PLACEHOLDER;
+    input.disabled = false;
+    cmpAdd.hidden = true;
+    closeCompareUi();
+    renderChips();
+  }
+  input.disabled = true;
+  if (manual) {
+    setAddress(manual, "manual");
+  } else if (!FLAG_AUTO) {
+    wantAddress();
+  } else {
+    detectPageAddress().then((r) => {
+      window.__dnAskDetected = { address: r.address, source: r.source, found: r.found, waitedMs: r.waitedMs };
+      if (r.found && r.address && !r.guessed) {
+        setAddress(r.address, "detected");
+      } else {
+        addrEl.textContent = "No address found on this page.";
+        setStatus("We couldn't find a listing address here. A developer can set one with data-address=\"123 Main St, City, ST 12345\" on the script tag.", true);
+      }
+    });
+  }
+  changeBtn.addEventListener("click", () => { wantAddress(); input.value = ""; input.focus(); });
+
+  // ---------- compare two addresses ----------
+  function closeCompareUi() { cmpForm.hidden = true; cmpInput.value = ""; }
+  function openCompare(focus) {
+    if (!ready) return;
+    cmpAdd.hidden = true;
+    cmpForm.hidden = false;
+    if (focus) cmpInput.focus();
+  }
+  function setAddress2(a) {
+    address2 = a;
+    closeCompareUi();
+    addr2Text.textContent = a;
+    addr2Row.hidden = false;
+    cmpAdd.hidden = true;
+    setStatus("");
+    // The Compare chip shows up first in the chip bar now that there are two homes.
+    renderChips();
+  }
+  cmpAdd.addEventListener("click", () => openCompare(true));
+  cmpCancel.addEventListener("click", () => { closeCompareUi(); cmpAdd.hidden = !ready; cmpAdd.focus(); });
+  cmpRemove.addEventListener("click", () => {
+    address2 = "";
+    addr2Row.hidden = true;
+    cmpAdd.hidden = !ready;
+    renderChips();
+    cmpAdd.focus();
+  });
+  cmpForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = cmpInput.value.trim();
+    if (!looksLikeAddress(v)) { setStatus(ADDR_HELP, true); return; }
+    if (v.toLowerCase() === address.toLowerCase()) { setStatus("Pick a different address to compare.", true); return; }
+    setAddress2(v);
+  });
+
+  // ---------- rendering (same answer card as the live tab, minus tool labels) ----------
+  function renderAnswer(col, a) {
+    const card = h("div", "a");
+    card.appendChild(h("p", "t", a.title));
+    card.appendChild(h("p", "x", a.text));
+    if (a.facts && a.facts.length) {
+      const grid = h("div", "facts");
+      for (const f of a.facts) {
+        const fc = h("div", "fact");
+        fc.appendChild(h("div", "l", f.label));
+        fc.appendChild(h("div", "v", f.value));
+        if (f.sub) fc.appendChild(h("div", "s", f.sub));
+        grid.appendChild(fc);
+      }
+      card.appendChild(grid);
+    }
+    if (a.table && a.table.cols && a.table.cols.length) {
+      const sc = h("div", "scroll");
+      const t = h("table");
+      const thead = h("thead"), hr = h("tr");
+      hr.appendChild(h("th"));
+      a.table.cols.forEach((c) => hr.appendChild(h("th", "", c.head)));
+      thead.appendChild(hr);
+      t.appendChild(thead);
+      const tb = h("tbody");
+      a.table.rows.forEach((r, i) => {
+        const tr = h("tr");
+        tr.appendChild(h("th", "", r));
+        a.table.cols.forEach((c) => tr.appendChild(h("td", "", c.cells[i] == null ? "" : c.cells[i])));
+        tb.appendChild(tr);
+      });
+      t.appendChild(tb);
+      sc.appendChild(t);
+      card.appendChild(sc);
+    }
+    if (a.source) card.appendChild(h("p", "src", "Source: " + a.source));
+    col.appendChild(card);
+  }
+
+  // ---------- one answer at a time, with arrows ----------
+  function syncClear() { /* chips show their own Clear state; see renderChips */ }
+  function show(i) {
+    if (!entries.length) return;
+    current = Math.max(0, Math.min(entries.length - 1, i));
+    view.textContent = "";
+    view.appendChild(entries[current].el);
+    view.scrollTop = 0;
+    countEl.textContent = (current + 1) + " of " + entries.length;
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = current === entries.length - 1;
+    // Showing an answer (a chip, a typed question, or the arrows) closes Preferences.
+    closePopQuiet();
+    panel.hidden = false;
+    renderChips();
+    syncClear();
+  }
+  prevBtn.addEventListener("click", () => show(current - 1));
+  nextBtn.addEventListener("click", () => show(current + 1));
+  view.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") { e.preventDefault(); show(current - 1); }
+    if (e.key === "ArrowRight") { e.preventDefault(); show(current + 1); }
+  });
+  function clearAll() {
+    entries.length = 0;
+    current = -1;
+    view.textContent = "";
+    countEl.textContent = "";
+    panel.hidden = true;
+    input.value = "";
+    setStatus("");
+    renderChips();
+  }
+
+  function setBusy(b) {
+    busy = b;
+    send.disabled = b;
+    renderChips();
+  }
+
+  async function ask(q, topic, rerun) {
+    q = (q || "").trim();
+    if (!q || busy || !ready) return;
+    // "Compare neighborhoods" with one address: open the second address box right there.
+    if (topic === "compare" && !address2 && !rerun) { openCompare(true); return; }
+    const addrs = address2 ? [address, address2] : [address];
+    const two = addrs.length === 2;
+    // The Compare chip lines up both homes' summaries.
+    const reqTopic = topic === "compare" ? "summary" : topic;
+    const reqQ = reqTopic !== topic ? CHIP.summary[1] : q;
+    setBusy(true);
+    input.value = "";
+    setStatus("");
+    const el = h("div");
+    el.style.cssText = "display:flex;flex-direction:column;gap:8px";
+    el.appendChild(h("div", "q", q));
+    const cols = [];
+    const mkPending = () => {
+      const col = h("div");
+      col.style.cssText = "display:flex;flex-direction:column;gap:8px";
+      const pending = h("div", "a");
+      const pe = h("span", "pending");
+      pe.innerHTML = "<span>Looking that up</span><i>●</i><i>●</i><i>●</i>";
+      pending.appendChild(pe);
+      col.appendChild(pending);
+      return { col, pending };
+    };
+    if (two) {
+      const grid = h("div", "cols");
+      grid.setAttribute("data-compare", "");
+      for (const a of addrs) {
+        const cw = h("div", "colw");
+        cw.appendChild(h("p", "tag", a));
+        const p = mkPending();
+        cw.appendChild(p.col);
+        grid.appendChild(cw);
+        cols.push({ a, col: p.col, pending: p.pending });
+      }
+      el.appendChild(grid);
+    } else {
+      const p = mkPending();
+      el.appendChild(p.col);
+      cols.push({ a: addrs[0], col: p.col, pending: p.pending });
+    }
+    entries.push({ el, topic: topic || null, q });
+    show(entries.length - 1);
+    try {
+      const results = await Promise.all(cols.map(async (c) => {
+        try {
+          const r = await fetch(ENDPOINT, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(reqTopic ? { question: reqQ, address: c.a, topic: reqTopic } : { question: reqQ, address: c.a }),
+          });
+          const j = await r.json().catch(() => ({}));
+          return { r, j };
+        } catch (e) { return null; }
+      }));
+      let remembered = false;
+      results.forEach((res, i) => {
+        const { col, pending } = cols[i];
+        pending.remove();
+        if (!res) {
+          renderAnswer(col, { title: "Hmm", text: "Couldn't reach the neighborhood data service. Check your connection and try again.", facts: [] });
+        } else if (!res.r.ok || !res.j.answers) {
+          renderAnswer(col, { title: "Hmm", text: res.j.message || "Live neighborhood data is unavailable right now. Please try again in a moment.", facts: [] });
+        } else {
+          res.j.answers.forEach((a) => renderAnswer(col, a));
+          // Only sites that show chips keep the remembered-topics cookie.
+          if (!res.j.compliant && !remembered && FLAG_CHIPS && FLAG_CONTROLS) {
+            remembered = true;
+            const topics = topic ? [topic].filter((t) => TOPIC_IDS.includes(t)) : Array.isArray(res.j.topics)
+              ? res.j.topics.filter((t) => TOPIC_IDS.includes(t))
+              : TOPIC_IDS.filter((t) => TOPIC_RE[t].test(q));
+            remember(q, topics);
+          }
+        }
+      });
+    } finally {
+      setBusy(false);
+      renderChips();
+      if (entries[current] && entries[current].el === el) view.scrollTop = 0;
+    }
+  }
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (needAddress) {
+      const v = input.value.trim();
+      if (!looksLikeAddress(v)) { setStatus(ADDR_HELP, true); return; }
+      input.value = "";
+      setAddress(v, "typed");
+      return;
+    }
+    ask(input.value);
+  });
+})();

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.astro/
+.netlify/
+.env
+.env.*
+!.env.example
+# Built embed bundle and the downloaded address detector (fetched at build time)
+public/embed/ask.js
+vendor/
+.DS_Store
