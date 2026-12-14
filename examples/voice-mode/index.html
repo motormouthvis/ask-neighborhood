@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Voice mode via AI app: example</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; margin: 0; padding: 24px; background: #f6f7f9; color: #1f2937; }
+    .dn-voice-card { max-width: 420px; margin: 0 auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    .dn-voice-card h2 { margin: 0 0 6px; font-size: 18px; }
+    .dn-voice-card p.lead { margin: 0 0 16px; font-size: 14px; color: #4b5563; }
+    .dn-voice-btn { display: block; width: 100%; box-sizing: border-box; text-align: center; text-decoration: none; font-weight: 600; font-size: 15px; padding: 12px 16px; border-radius: 999px; margin-bottom: 10px; border: 1px solid #111827; color: #111827; background: #fff; }
+    .dn-voice-btn:hover { background: #f3f4f6; }
+    .dn-voice-hint { font-size: 12.5px; color: #6b7280; margin: 4px 0 14px; }
+    .dn-voice-footer { text-align: center; font-size: 11.5px; line-height: 1.35; color: #6b7280; margin: 8px 0 0; }
+    .dn-voice-footer sup { position: relative; top: -0.05em; font-size: 0.7em; line-height: 0; }
+  </style>
+</head>
+<body>
+  <!--
+    Drop-in "talk about this neighborhood" card.
+    - data-address: the listing address shown on this page (required).
+    - The buttons open the AI app with a neutral question about that address.
+      The buyer then taps the app's own voice button and talks to the AI app directly.
+    - Your site never records or handles audio.
+    See README "Voice mode via LLM app" for what each link does and does not do.
+  -->
+  <section class="dn-voice-card" data-dn-voice data-address="123 Main St, Springfield, IL 62701">
+    <h2>Talk about this neighborhood</h2>
+    <p class="lead">Open your AI app, then tap its voice button to ask out loud.</p>
+    <a class="dn-voice-btn" data-dn-voice-target="grok" href="https://grok.com/" target="_blank" rel="noopener">Talk to Grok</a>
+    <a class="dn-voice-btn" data-dn-voice-target="chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener">Talk to ChatGPT</a>
+    <p class="dn-voice-hint">For local data, add the Dream Neighborhood connector to your AI app first (one time).</p>
+    <p class="dn-voice-footer">Powered by Dream Neighborhood<sup>&trade;</sup></p>
+  </section>
+  <script src="./voice-buttons.js"><\/script>
+</body>
+</html>

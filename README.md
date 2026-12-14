@@ -19,6 +19,7 @@ It is fair-housing compliant by design: questions about who lives in an area (ra
 | `src/data/properties.js` | Three sample listings. Replace with your own. |
 | `src/components/Icon.astro`, `src/styles/global.css` | Icons and Tailwind theme used by the card |
 | `scripts/build-embed.mjs` | Bundles the embed into `public/embed/ask.js` |
+| `examples/voice-mode/` | "Talk to Grok / ChatGPT" buttons that send buyers to the AI app's own voice mode (see below) |
 
 ## Run it locally
 
@@ -65,6 +66,66 @@ The script calls `/api/ask` on its own origin. Add the embedding site's origin t
 - `data-controls="false"`: hide the whole chip bar
 
 The embed reads the listing address from the host page with Dream Neighborhood's address detector (v7). **That detector is not part of this repository and is not covered by its license.** `npm run build` downloads it from its public publication (`https://app.dreamneighborhood.com/explorer/address-detector/`) into `vendor/` (git-ignored) and checks pinned SHA-256 digests.
+
+## Voice mode via LLM app
+
+Want buyers to *talk* about a listing's neighborhood instead of typing? Instead of building speech-to-text into your site, send the buyer into an AI app they already use (Grok or ChatGPT) and let them use that app's own voice mode, with the Dream Neighborhood connector supplying the data.
+
+**How it works:** the buyer talks directly to the AI app. The AI app calls the Dream Neighborhood data server (MCP) to get the facts. **Your website never records, receives or handles audio.** It only shows two links.
+
+Example code: [`examples/voice-mode/`](examples/voice-mode/) (`index.html` + `voice-buttons.js`, no build step, no dependencies).
+
+### Read this first: what a link can and can't do (checked Dec 14, 2026)
+
+- **No public link opens voice mode directly.** Neither OpenAI nor xAI documents a URL, app scheme or intent that starts a voice conversation. A request for one is an open OpenAI community feature request. The buyer has to tap the app's voice button after the link opens.
+- **Connectors belong to each person's own account.** A connector you add in *your* ChatGPT or Grok is not added to the buyer's account, and a shared conversation link is a read-only snapshot. It does not hand your connector or a live voice session to the buyer. For the buyer to get Dream Neighborhood data, **the buyer's own AI account needs the connector** (or a published version of it, see below).
+- **What the buttons actually do:**
+
+| Button | Link | What happens | Status |
+| --- | --- | --- | --- |
+| Talk to Grok | `https://grok.com/?q=<question>` | Opens Grok and **sends** the question right away (buyer must be signed in). Buyer then taps the voice button to keep talking. | Unofficial, widely used, may change |
+| Talk to ChatGPT | `https://chatgpt.com/?q=<question>` | Opens ChatGPT with the question **filled into the box**; buyer presses send, then taps the voice button. | Unofficial, widely used, may change |
+
+On a phone these are ordinary web links. Whether they open in the installed app or in the mobile browser depends on the phone and the app; both work, and the web versions also have a voice button. ChatGPT's help center says its Live voice can use the plugins and connected apps available to the user's account; we have not confirmed whether Grok's voice mode calls custom connectors.
+
+### Broker setup
+
+1. **Get a Dream Neighborhood data key** (free tier): https://data.dreamneighborhood.com/accounts/signup/
+2. **Add the connector to an AI app** (do this in your own account to test, and point buyers to the same steps for theirs):
+   - MCP server URL: `https://data.dreamneighborhood.com/mcp`
+   - Sign in: use **OAuth** sign-in when the app offers it, or, where the app lets you set a custom header, `Authorization: Api-Key YOUR_KEY`. Never paste a real key into a public page.
+   - **Grok:** go to grok.com/connectors, click **New Connector**, choose **Custom**, enter the MCP URL and complete sign-in. On Grok Business/Enterprise a team admin must add the connector first (console.x.ai, Grok Business, Connectors).
+   - **ChatGPT:** go to **Plugins**, select **+**, then **Add custom MCP server**, enter a name and the MCP URL, set up authentication, and create it. OpenAI's help center documents custom MCP servers for ChatGPT Business and Enterprise/Edu on the web (admins/owners or authorized members). On other plans the option may not appear.
+3. **Test it:** open the app, ask a question about one of your listings by voice, and check that it uses the Dream Neighborhood connector.
+4. **Share or bookmark:** put the buttons on your listing pages (below), or text the buyer the `grok.com/?q=` or `chatgpt.com/?q=` link for a listing. Shared conversation links are fine for showing an answer, but they don't carry the connector or open voice mode.
+
+### Drop the buttons on a listing page
+
+Copy the `<section data-dn-voice ...>` block from `examples/voice-mode/index.html` into your listing template, set `data-address` to the listing's address, and load the script once:
+
+```html
+<section class="dn-voice-card" data-dn-voice data-address="123 Main St, Springfield, IL 62701">
+  <a class="dn-voice-btn" data-dn-voice-target="grok" href="https://grok.com/" target="_blank" rel="noopener">Talk to Grok</a>
+  <a class="dn-voice-btn" data-dn-voice-target="chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener">Talk to ChatGPT</a>
+  <p class="dn-voice-footer">Powered by Dream Neighborhood<sup>&trade;</sup></p>
+</section>
+<script src="/path/to/voice-buttons.js" defer><\/script>
+```
+
+The script swaps each button's link for one that carries a neutral question about that address. Keep questions neutral (schools, crime statistics, flood/fire risk, commute, prices). Don't steer with words like "safe" or "good for families", or ask about who lives in an area.
+
+**Attribution:** the code is plain MIT. Separately, under the Dream Neighborhood API agreement, the "Powered by Dream Neighborhood™" line must stay visible wherever the data is used, so keep it with the buttons.
+
+### Ways to give buyers Dream Neighborhood data in voice
+
+| Option | What it does | What it doesn't do |
+| --- | --- | --- |
+| A. Buyer adds the connector | Buyer follows step 2 in their own Grok or ChatGPT account; voice questions can then use the data. | Takes the buyer a few minutes; ChatGPT custom MCP may not be available on their plan. |
+| B. Question link + voice button (this example) | One tap opens the app with the question about the listing; buyer taps voice to keep talking. | Doesn't open voice by itself or add the connector. Without the connector the app answers from its general knowledge and web search, not Dream Neighborhood data. |
+| C. Custom GPT with Actions calling the REST API | A public GPT anyone can open from a link, no connector setup. | OpenAI support has said custom GPT Actions **do not run in voice mode** (June 2026), so it only helps for typed chat. A `?q=` prompt can't be passed to a custom GPT. |
+| D. Listed in the app's plugin/connector directory | Once OpenAI's plugin directory or Grok's marketplace lists Dream Neighborhood, buyers can add it in a couple of taps. | Not available yet; it requires submitting to and passing each vendor's review. |
+
+Sources: [OpenAI: Connecting custom MCP servers](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt), [OpenAI: ChatGPT Voice](https://help.openai.com/en/articles/20001274-chatgpt-voice), [OpenAI: Sharing conversations](https://help.openai.com/en/articles/7925741-sharing-conversations-and-scheduled-tasks-in-chatgpt), [OpenAI community: custom GPT Actions in voice mode](https://community.openai.com/t/custom-gpt-actions-work-in-text-but-never-execute-in-voice-mode-invalidrecipient-unrecognized-recipient/), [OpenAI community: open the app in voice mode (feature request)](https://community.openai.com/t/option-to-open-chatgpt-ios-app-in-voice-mode/831779), [xAI: Grok connectors](https://docs.grok.com/grok/connectors), [xAI: Connector management](https://docs.grok.com/grok/connector-management), [OpenAI: Submit a plugin](https://developers.openai.com/plugins/deploy/submission), [Grok: Submit a plugin](https://grok.com/marketplace/submit-a-plugin), and the link-format notes at [ailinks: ChatGPT](https://ailinks.swerdlow.dev/chatgpt/prompt) / [ailinks: Grok](https://ailinks.swerdlow.dev/grok/prompt).
 
 ## License
 
