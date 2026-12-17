@@ -217,7 +217,9 @@ tbody th { font-weight: 500; color: #6b7a72; white-space: nowrap; }
   // Same keyword categories as /api/ask, used only when the server doesn't say.
   const TOPIC_RE = {
     summary: /\bsummar(y|ies|ize|ise)\b|\boverview\b|snapshot|at a glance|big picture/i,
+    demographics: /population|median age|people per square|dens(e|ity)/i,
     people: /income|earn|educat|degree|college|employ|jobs?\b/i,
+    walk: /walk score|bike score|walkable|bikeable|on foot/i,
     schools: /school|elementary|kindergarten|education|teacher|district/i,
     safety: /crime|safe|safety|danger|violent|theft|burglar|police/i,
     risk: /flood|fire|wildfire|climate|risk|hazard|heat|storm|wind|insurance|natural disaster/i,

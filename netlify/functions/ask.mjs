@@ -15,8 +15,10 @@
 //      and a used-up monthly allowance each get their own message.
 //
 // Compliant mode only: the API already omits protected-class fields for a
-// compliant key; we also strip them here as a second line of defence and
-// never surface demographic breakdowns.
+// compliant key; we also strip them here as a second line of defence.
+// Population, median age, and the share under 18 stay, matching the data
+// API's fair-housing guide. Race, ethnicity, national origin, language, sex,
+// and family status never do.
 import { properties, fullAddress } from "../../src/data/properties.js";
 import { acceptUsAddress, BAD_ADDRESS_MESSAGE } from "./us-address.mjs";
 import { classifyUpstream, publicApiError } from "./upstream-error.mjs";
@@ -32,16 +34,19 @@ const PROTECTED = new Set([
   "speaks_english_less_than_very_well", "speaks_english_less_than_very_well_percent",
   "percentage_male", "percentage_female", "enrollment_male", "enrollment_female",
   "enrollment_sex_unknown", "enrollment_male_pct", "enrollment_female_pct",
-  "enrollment_sex_unknown_pct", "percentage_under_18", "pct_under_18", "median_age",
+  "enrollment_sex_unknown_pct", "pct_under_18",
   "demographics",
 ]);
+// Census fields the data API keeps on a compliant key. The Demographics chip
+// reads these. They are listed again so the pattern below cannot strip them.
+const KEPT_CENSUS = new Set(["median_age", "percentage_under_18"]);
 // Pattern backstop for protected-looking keys that aren't in the list above.
 const PROTECTED_KEY = /^(median_age|age_|pct_age|percentage_age|percent_age|percentage_(under|over)_|pct_(under|over)_|percent_(under|over)_|percentage_(married|single|foreign|female|male)|married_|single_parent|households_with_(children|kids)|family_households|nonfamily|foreign_born|race_|ethnicity)/;
 const scrub = (v) => {
   if (Array.isArray(v)) return v.map(scrub);
   if (v && typeof v === "object") {
     const o = {};
-    for (const [k, x] of Object.entries(v)) if (!PROTECTED.has(k) && !PROTECTED_KEY.test(k)) o[k] = scrub(x);
+    for (const [k, x] of Object.entries(v)) if (KEPT_CENSUS.has(k) || (!PROTECTED.has(k) && !PROTECTED_KEY.test(k))) o[k] = scrub(x);
     return o;
   }
   return v;
@@ -259,7 +264,7 @@ const SUMMARY_Q = /\bsummar(y|ies|ize|ise)\b|\boverview\b|\bsnapshot\b|\bat a gl
 const HELP_Q = /^(hi|hello|hey|hiya|howdy|yo|sup|hola|good (morning|afternoon|evening)|thanks|thank you|thx|ok|okay|test|testing|help|hmm|hmmm|um|yes|no|cool|great|nice|bye|lol)( there| everyone| bot)?$|\bwhat can (you|i) (do|ask|help)\b|\bhow does this work\b|\bhelp me\b|\bwho are you\b|\bwhat are you\b|\bwhat is this\b(?! (area|place|neighbou?rhood|city|town|home|house|location|address|zip|street|block|community|part)\b)|\bhow do (i|you) use\b|\bwhat do you (do|cover|know about)\b|\bwhat topics\b|\bwhat questions\b|\bwhat (else )?can i ask\b/;
 
 // Briefings a chip may ask for by name (the embed's chips).
-const BRIEFINGS = ["summary", "people", "safety", "history", "schools", "market", "amenities", "risk", "similar", "compare"];
+const BRIEFINGS = ["summary", "demographics", "people", "safety", "history", "schools", "market", "amenities", "walk", "risk", "similar", "compare"];
 
 // Work out what a typed question is asking. Returns
 //   { kind: "religious" | "fh" | "help" | "topics" | "none", topics, labels }
@@ -428,6 +433,43 @@ function amenitiesAnswer(nb) {
       return { label: `Nearest ${l.toLowerCase()}`, value: n ? `${n.name} · ${mi(n.distance_miles)}` : NA, sub: a ? `${(a.counts?.[k] ?? 0).toLocaleString("en-US")} ${pl} within ${a.miles} mi` : null };
     }),
     source: "Overture Maps places, via Dream Neighborhood Data.",
+  };
+}
+
+// Walk and bike, from the same nearby-places block. Dream Neighborhood Data
+// has no Walk Score or Bike Score; the realty screen uses these distances.
+const WALK_ROWS = [["grocery", "Grocery", "grocery stores"], ["park", "Park", "parks"], ["restaurant", "Restaurant", "restaurants"], ["pharmacy", "Pharmacy", "pharmacies"]];
+const BIKE_KEYS = [["bike", "Bike share", "bike share"], ["bicycle", "Bicycle", "bicycle places"], ["bike_shop", "Bike shop", "bike shops"], ["transit", "Transit", "transit stops"], ["bus", "Bus stop", "bus stops"], ["bus_stop", "Bus stop", "bus stops"]];
+function walkAnswer(nb) {
+  const a = nb?.amenities;
+  const extra = BIKE_KEYS.filter(([k]) => a && (a.nearest?.[k] || a.counts?.[k] != null));
+  const text = a ? `How far everyday places are on foot or by bike, and how many are within ${a.miles} miles.` : "No nearby-places data for this address.";
+  return {
+    tool: "get_neighborhood", title: "Walk & bike", text,
+    facts: WALK_ROWS.concat(extra).map(([k, l, pl]) => {
+      const n = a?.nearest?.[k];
+      return { label: `Nearest ${l.toLowerCase()}`, value: n ? `${n.name} · ${mi(n.distance_miles)}` : NA, sub: a && a.counts?.[k] != null ? `${Number(a.counts[k]).toLocaleString("en-US")} ${pl} within ${a.miles} mi` : null };
+    }),
+    source: "Overture Maps places, via Dream Neighborhood Data. Distances are straight-line miles.",
+  };
+}
+
+// Population, density, median age, and the share under 18. Those are the
+// census fields a compliant Dream Neighborhood key returns for this screen.
+// One square kilometre is 0.386102 square miles.
+function demographicsAnswer(nb) {
+  const c = nb?.census;
+  const perSqMi = has(c?.population_density_per_sq_km) ? c.population_density_per_sq_km / 0.386102 : null;
+  return {
+    tool: "get_census", title: "Demographics",
+    text: c ? "Population and age for the census tract around this home." : "No census profile for this address.",
+    facts: [
+      { label: "Population", value: val(c?.total_population, (v) => Math.round(v).toLocaleString("en-US")) },
+      { label: "Population density", value: val(perSqMi, (v) => `${Math.round(v).toLocaleString("en-US")} per sq mi`), sub: has(c?.population_density_per_sq_km) ? `${Math.round(c.population_density_per_sq_km).toLocaleString("en-US")} per sq km` : null },
+      { label: "Median age", value: val(c?.median_age, (v) => Number(v).toFixed(1)) },
+      { label: "Under 18", value: val(c?.percentage_under_18, (v) => pct(v)) },
+    ],
+    source: c ? `U.S. Census Bureau ACS 5-year estimates (${c.vintage}), census tract, via Dream Neighborhood Data. Density is population_density_per_sq_km, also shown per square mile.` : undefined,
   };
 }
 
@@ -753,6 +795,8 @@ async function handle(req, context) {
         case "risk": return riskAnswer(nb, nq || q.toLowerCase());
         case "market": return marketAnswer(nb);
         case "amenities": return amenitiesAnswer(nb);
+        case "walk": return walkAnswer(nb);
+        case "demographics": return demographicsAnswer(nb);
         case "people": return peopleAnswer(nb);
         case "history": return historyAnswer(hist);
         case "commute": return commuteNote(nb);

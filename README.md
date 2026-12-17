@@ -4,7 +4,7 @@
 
 Originally built by MotorMouth Corp. for Dream Neighborhood™.
 
-Ask the Neighborhood is a small card for real-estate websites. A homebuyer picks a home (or the card is locked to the listing they're viewing), taps a topic chip or types a question in plain English, and gets one short, readable briefing: schools, crime, housing and market trends, flood and fire risk, education and employment, nearby places, city history, and similar neighborhoods.
+Ask the Neighborhood is a small card for real-estate websites. A homebuyer picks a home (or the card is locked to the listing they're viewing), taps a topic chip or types a question in plain English, and gets one short, readable briefing: schools, crime, housing and market trends, flood and fire risk, population and age, education and employment, nearby places, walking distances, city history, and similar neighborhoods.
 
 It is fair-housing compliant by design: questions about who lives in an area (race, ethnicity, religion, national origin, sex, disability, family status) are never answered, and protected-class fields are stripped server-side even if the API ever returned them.
 

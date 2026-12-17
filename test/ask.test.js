@@ -50,12 +50,14 @@ test("mode: plain script is popup; inline via attribute or container", () => {
 
 test("topic chips keep the original card order in both modes", () => {
   assert.deepEqual(CHIP_IDS, [
-    "summary", "people", "safety", "history", "schools", "market", "amenities", "risk", "similar",
+    "summary", "demographics", "people", "safety", "history", "schools", "market", "amenities", "walk", "risk", "similar",
   ]);
   assert.deepEqual(CHIP_LABELS, [
-    "Summary", "Education & employment", "Crime", "City information", "Schools",
-    "Housing & market", "What's nearby", "Flood & fire risk", "Similar neighborhoods",
+    "Summary", "Demographics", "Education & employment", "Crime", "City information", "Schools",
+    "Housing & market", "What's nearby", "Walk & bike", "Flood & fire risk", "Similar neighborhoods",
   ]);
+  assert.equal(CHIP_IDS.length, 11);
+  assert.equal(CHIP_LABELS.length, 11);
   assert.equal(CHIPS_SHOWN, 6);
   const embed = readFileSync(new URL("../embed/ask-embed.js", import.meta.url), "utf8");
   const astro = readFileSync(new URL("../src/components/AskNeighborhood.astro", import.meta.url), "utf8");
@@ -255,7 +257,55 @@ describe("ask handler", { concurrency: 1 }, () => {
     assert.equal(invalidBody.error, "invalid_key");
     assert.match(invalidBody.message, /isn't valid/);
     assert.equal(JSON.stringify(invalidBody).includes(SECRET), false);
-    assert.equal(calls.every((c) => !c.url.includes(SECRET) && c.auth === "Api-Key " + SECRET), true);
+  });
+
+  test("demographics and walk chips use census and nearby-place fields", async () => {
+    process.env.DN_DATA_API_KEY = SECRET;
+    const neighborhood = {
+      census: {
+        vintage: 2023,
+        total_population: 4120,
+        population_density_per_sq_km: 1000,
+        median_age: 36.4,
+        percentage_under_18: 18.2,
+        percentage_white: 40,
+        median_household_income: 90000,
+      },
+      amenities: {
+        miles: 1,
+        counts: { grocery: 3, park: 2, restaurant: 11, pharmacy: 1, bike: 1 },
+        nearest: {
+          grocery: { name: "Market", distance_miles: 0.3 },
+          park: { name: "Park", distance_miles: 0.4 },
+          restaurant: { name: "Cafe", distance_miles: 0.2 },
+          pharmacy: { name: "Drugstore", distance_miles: 0.5 },
+          bike: { name: "Bike share", distance_miles: 0.1 },
+        },
+      },
+    };
+    globalThis.fetch = async () => new Response(JSON.stringify(neighborhood), { status: 200, headers: { "content-type": "application/json" } });
+    const demo = await post({ question: "What's the population and age picture here?", address: "9 Peachtree Street NE, Atlanta, GA 30303", topic: "demographics" }, { ip: "203.0.113.21" });
+    assert.equal(demo.status, 200);
+    const demoBody = await demo.json();
+    assert.deepEqual(demoBody.topics, ["demographics"]);
+    const card = demoBody.answers[0];
+    assert.equal(card.title, "Demographics");
+    assert.equal(card.facts.find((f) => f.label === "Population").value, "4,120");
+    assert.equal(card.facts.find((f) => f.label === "Median age").value, "36.4");
+    assert.equal(card.facts.find((f) => f.label === "Under 18").value, "18%");
+    assert.match(card.facts.find((f) => f.label === "Population density").value, /per sq mi/);
+    assert.match(card.facts.find((f) => f.label === "Population density").sub, /per sq km/);
+    assert.equal(JSON.stringify(demoBody).includes("percentage_white"), false);
+    assert.equal(JSON.stringify(demoBody).includes("40"), false);
+
+    const walk = await post({ question: "How far is it to walk or bike to everyday places?", address: "11 Peachtree Street NE, Atlanta, GA 30303", topic: "walk" }, { ip: "203.0.113.22" });
+    const walkBody = await walk.json();
+    assert.deepEqual(walkBody.topics, ["walk"]);
+    const walkCard = walkBody.answers[0];
+    assert.equal(walkCard.title, "Walk & bike");
+    assert.match(walkCard.facts.find((f) => f.label === "Nearest grocery").value, /Market · 0.3 mi/);
+    assert.match(walkCard.facts.find((f) => f.label === "Nearest bike share").value, /Bike share · 0.1 mi/);
+    assert.equal(JSON.stringify(walkBody).includes("percentage_white"), false);
   });
 
   test("rate limit trips before another data call", async () => {

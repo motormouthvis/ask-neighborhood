@@ -136,7 +136,7 @@
       if (corner && getComputedStyle(corner).display !== "none" && overlap(box, corner.getBoundingClientRect())) return "close covered by resize handle";
       return "";
     }
-    const CHIP_ORDER = "summary,people,safety,history,schools,market,amenities,risk,similar";
+    const CHIP_ORDER = "summary,demographics,people,safety,history,schools,market,amenities,walk,risk,similar";
 
     async function run() {
       const ok = await waitFor(() => {
