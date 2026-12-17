@@ -16,9 +16,8 @@
 //
 // Compliant mode only: the API already omits protected-class fields for a
 // compliant key; we also strip them here as a second line of defence.
-// Population, median age, and the share under 18 stay, matching the data
-// API's fair-housing guide. Race, ethnicity, national origin, language, sex,
-// and family status never do.
+// Population, age, English fluency, and the share born in the USA stay.
+// Race, ethnicity, and sex never do.
 import { properties, fullAddress } from "../../src/data/properties.js";
 import { acceptUsAddress, BAD_ADDRESS_MESSAGE } from "./us-address.mjs";
 import { classifyUpstream, publicApiError } from "./upstream-error.mjs";
@@ -30,16 +29,20 @@ const MAX_Q = 300;
 const PROTECTED = new Set([
   "percentage_white", "percentage_african_american", "percentage_native_american",
   "percentage_asian", "percentage_native_hawaiian", "percentage_other_race",
-  "percentage_two_races", "percentage_hispanic", "born_in_the_united_states",
-  "speaks_english_less_than_very_well", "speaks_english_less_than_very_well_percent",
+  "percentage_two_races", "percentage_hispanic",
   "percentage_male", "percentage_female", "enrollment_male", "enrollment_female",
   "enrollment_sex_unknown", "enrollment_male_pct", "enrollment_female_pct",
   "enrollment_sex_unknown_pct", "pct_under_18",
   "demographics",
 ]);
-// Census fields the data API keeps on a compliant key. The Demographics chip
-// reads these. They are listed again so the pattern below cannot strip them.
-const KEPT_CENSUS = new Set(["median_age", "percentage_under_18"]);
+// Census fields the Demographics chip shows. Listed so the pattern below
+// cannot strip them, including English and birthplace when a key returns them.
+const KEPT_CENSUS = new Set([
+  "median_age", "percentage_under_18",
+  "born_in_the_united_states", "born_in_usa_percentage",
+  "speaks_english_less_than_very_well", "speaks_english_less_than_very_well_percent",
+  "fluent_english_percentage",
+]);
 // Pattern backstop for protected-looking keys that aren't in the list above.
 const PROTECTED_KEY = /^(median_age|age_|pct_age|percentage_age|percent_age|percentage_(under|over)_|pct_(under|over)_|percent_(under|over)_|percentage_(married|single|foreign|female|male)|married_|single_parent|households_with_(children|kids)|family_households|nonfamily|foreign_born|race_|ethnicity)/;
 const scrub = (v) => {
@@ -454,22 +457,66 @@ function walkAnswer(nb) {
   };
 }
 
-// Population, density, median age, and the share under 18. Those are the
-// census fields a compliant Dream Neighborhood key returns for this screen.
+// Same rows as the Neighborhood Explorer population screen, in that order.
+// A row is left out when dn-data has not returned a value for it.
 // One square kilometre is 0.386102 square miles.
-function demographicsAnswer(nb) {
-  const c = nb?.census;
+const roundPct = (raw) => {
+  const v = Number(raw);
+  if (!Number.isFinite(v)) return null;
+  return v >= 2 ? Math.round(v) : Math.round(v * 10) / 10;
+};
+const pctLabel = (raw) => {
+  const v = roundPct(raw);
+  return v == null ? null : `${v}%`;
+};
+function speakEnglishPct(c) {
+  if (!c) return null;
+  if (has(c.fluent_english_percentage)) return Number(c.fluent_english_percentage);
+  if (has(c.speaks_english_less_than_very_well_percent)) return 100 - Number(c.speaks_english_less_than_very_well_percent);
+  if (!has(c.speaks_english_less_than_very_well)) return null;
+  const less = Number(c.speaks_english_less_than_very_well);
+  const pop = Number(c.total_population);
+  // The count field is people, not a percent. Convert it the way the
+  // Neighborhood Explorer does when the tract population is known.
+  if (has(c.total_population) && pop > 0) return 100 - Math.round((less / pop) * 1000) / 10;
+  if (less <= 100) return 100 - less;
+  return null;
+}
+function bornUsaPct(c) {
+  if (!c) return null;
+  if (has(c.born_in_usa_percentage)) return Number(c.born_in_usa_percentage);
+  if (!has(c.born_in_the_united_states)) return null;
+  const born = Number(c.born_in_the_united_states);
+  const pop = Number(c.total_population);
+  if (born > 100 && pop > 0) return (born / pop) * 100;
+  return born;
+}
+function demographicsAnswer(nb, hist) {
+  const c = nb?.census || null;
+  const facts = [];
+  const add = (label, value, sub) => {
+    if (!has(value)) return;
+    const fact = { label, value: String(value) };
+    if (sub) fact.sub = sub;
+    facts.push(fact);
+  };
+  const count = (v) => (has(v) ? Math.round(Number(v)).toLocaleString("en-US") : null);
+  add("Neighborhood population", count(c?.total_population));
+  add("Median age", has(c?.median_age) ? Number(c.median_age).toFixed(1) : null);
+  add("Under 18", pctLabel(c?.percentage_under_18));
+  add("Speak English", pctLabel(speakEnglishPct(c)));
+  add("Born in USA", pctLabel(bornUsaPct(c)));
   const perSqMi = has(c?.population_density_per_sq_km) ? c.population_density_per_sq_km / 0.386102 : null;
+  add("Population density", has(perSqMi) ? `${Math.round(perSqMi).toLocaleString("en-US")} per sq mi` : null);
+  add("Homes in the neighborhood", count(c?.total_number_of_homes));
+  const place = hist?.place || {};
+  const placeName = [place.name, place.state].filter(Boolean).join(", ");
+  add("City or town population", count(place.population), placeName || null);
   return {
     tool: "get_census", title: "Demographics",
-    text: c ? "Population and age for the census tract around this home." : "No census profile for this address.",
-    facts: [
-      { label: "Population", value: val(c?.total_population, (v) => Math.round(v).toLocaleString("en-US")) },
-      { label: "Population density", value: val(perSqMi, (v) => `${Math.round(v).toLocaleString("en-US")} per sq mi`), sub: has(c?.population_density_per_sq_km) ? `${Math.round(c.population_density_per_sq_km).toLocaleString("en-US")} per sq km` : null },
-      { label: "Median age", value: val(c?.median_age, (v) => Number(v).toFixed(1)) },
-      { label: "Under 18", value: val(c?.percentage_under_18, (v) => pct(v)) },
-    ],
-    source: c ? `U.S. Census Bureau ACS 5-year estimates (${c.vintage}), census tract, via Dream Neighborhood Data. Density is population_density_per_sq_km, also shown per square mile.` : undefined,
+    text: c || has(place.population) ? "Census figures for the tract around this home." : "No census profile for this address.",
+    facts,
+    source: c ? `U.S. Census Bureau ACS 5-year estimates (${c.vintage}), census tract, via Dream Neighborhood Data.` : undefined,
   };
 }
 
@@ -785,7 +832,7 @@ async function handle(req, context) {
     // Commute alone isn't in the data; pair it with an overview-free note.
     const [nb, hist, sim] = await Promise.all([
       needsNb ? dn("neighborhood/", { address }) : null,
-      topics.includes("history") ? dn("city-history/", { address }) : null,
+      topics.includes("history") || topics.includes("demographics") ? dn("city-history/", { address }) : null,
       needsSim ? similarData(address) : null,
     ]);
     const answers = topics.map((t) => {
@@ -796,7 +843,7 @@ async function handle(req, context) {
         case "market": return marketAnswer(nb);
         case "amenities": return amenitiesAnswer(nb);
         case "walk": return walkAnswer(nb);
-        case "demographics": return demographicsAnswer(nb);
+        case "demographics": return demographicsAnswer(nb, hist);
         case "people": return peopleAnswer(nb);
         case "history": return historyAnswer(hist);
         case "commute": return commuteNote(nb);

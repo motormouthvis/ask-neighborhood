@@ -268,7 +268,12 @@ describe("ask handler", { concurrency: 1 }, () => {
         population_density_per_sq_km: 1000,
         median_age: 36.4,
         percentage_under_18: 18.2,
+        fluent_english_percentage: 91.2,
+        born_in_usa_percentage: 78.4,
+        total_number_of_homes: 1800,
         percentage_white: 40,
+        percentage_male: 49,
+        percentage_female: 51,
         median_household_income: 90000,
       },
       amenities: {
@@ -283,21 +288,75 @@ describe("ask handler", { concurrency: 1 }, () => {
         },
       },
     };
-    globalThis.fetch = async () => new Response(JSON.stringify(neighborhood), { status: 200, headers: { "content-type": "application/json" } });
+    const city = { place: { name: "Atlanta", state: "GA", population: 498715, population_year: 2023 } };
+    globalThis.fetch = async (url) => {
+      const body = String(url).includes("city-history") ? city : neighborhood;
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    };
     const demo = await post({ question: "What's the population and age picture here?", address: "9 Peachtree Street NE, Atlanta, GA 30303", topic: "demographics" }, { ip: "203.0.113.21" });
     assert.equal(demo.status, 200);
     const demoBody = await demo.json();
     assert.deepEqual(demoBody.topics, ["demographics"]);
     const card = demoBody.answers[0];
     assert.equal(card.title, "Demographics");
-    assert.equal(card.facts.find((f) => f.label === "Population").value, "4,120");
-    assert.equal(card.facts.find((f) => f.label === "Median age").value, "36.4");
-    assert.equal(card.facts.find((f) => f.label === "Under 18").value, "18%");
-    assert.match(card.facts.find((f) => f.label === "Population density").value, /per sq mi/);
-    assert.match(card.facts.find((f) => f.label === "Population density").sub, /per sq km/);
-    assert.equal(JSON.stringify(demoBody).includes("percentage_white"), false);
-    assert.equal(JSON.stringify(demoBody).includes("40"), false);
+    assert.deepEqual(card.facts.map((f) => f.label), [
+      "Neighborhood population", "Median age", "Under 18", "Speak English", "Born in USA",
+      "Population density", "Homes in the neighborhood", "City or town population",
+    ]);
+    assert.deepEqual(card.facts.map((f) => f.value), [
+      "4,120", "36.4", "18%", "91%", "78%", "2,590 per sq mi", "1,800", "498,715",
+    ]);
+    assert.equal(card.facts.at(-1).sub, "Atlanta, GA");
+    assert.equal(/exclud|left out|not part of/i.test(card.text), false);
+    assert.equal(/age and language are|language are excluded|does not include age/i.test(card.text), false);
+    assert.match(card.text, /Census figures/);
+    const dumped = JSON.stringify(demoBody);
+    assert.equal(dumped.includes("percentage_white"), false);
+    assert.equal(dumped.includes("percentage_male"), false);
+    assert.equal(dumped.includes("percentage_female"), false);
+    assert.equal(dumped.includes('"40"') || /(?:^|[^0-9])40(?:[^0-9]|$)/.test(dumped), false);
 
+    const sparse = {
+      census: {
+        vintage: 2023,
+        total_population: 2000,
+        median_age: 41.2,
+        percentage_under_18: 22,
+        speaks_english_less_than_very_well_percent: 12.4,
+        born_in_the_united_states: 80.2,
+        percentage_hispanic: 15,
+      },
+    };
+    globalThis.fetch = async (url) => new Response(JSON.stringify(String(url).includes("city-history") ? { place: { name: "Decatur" } } : sparse), { status: 200, headers: { "content-type": "application/json" } });
+    const partial = await post({ question: "What's the population and age picture here?", address: "13 Peachtree Street NE, Atlanta, GA 30303", topic: "demographics" }, { ip: "203.0.113.23" });
+    const partialCard = (await partial.json()).answers[0];
+    assert.deepEqual(partialCard.facts.map((f) => [f.label, f.value]), [
+      ["Neighborhood population", "2,000"],
+      ["Median age", "41.2"],
+      ["Under 18", "22%"],
+      ["Speak English", "88%"],
+      ["Born in USA", "80%"],
+    ]);
+    assert.equal(JSON.stringify(partialCard).includes("percentage_hispanic"), false);
+    assert.equal(JSON.stringify(partialCard).includes("Not available"), false);
+
+    const counted = {
+      census: {
+        vintage: 2023,
+        total_population: 4120,
+        speaks_english_less_than_very_well: 412,
+        born_in_the_united_states: 3296,
+      },
+    };
+    globalThis.fetch = async (url) => new Response(JSON.stringify(String(url).includes("city-history") ? {} : counted), { status: 200, headers: { "content-type": "application/json" } });
+    const fromCounts = await post({ question: "What's the population and age picture here?", address: "15 Peachtree Street NE, Atlanta, GA 30303", topic: "demographics" }, { ip: "203.0.113.24" });
+    const countCard = (await fromCounts.json()).answers[0];
+    assert.equal(countCard.facts.find((f) => f.label === "Speak English").value, "90%");
+    assert.equal(countCard.facts.find((f) => f.label === "Born in USA").value, "80%");
+    assert.equal(countCard.facts.some((f) => f.label === "Population density"), false);
+    assert.equal(countCard.facts.some((f) => f.label === "City or town population"), false);
+
+    globalThis.fetch = async () => new Response(JSON.stringify(neighborhood), { status: 200, headers: { "content-type": "application/json" } });
     const walk = await post({ question: "How far is it to walk or bike to everyday places?", address: "11 Peachtree Street NE, Atlanta, GA 30303", topic: "walk" }, { ip: "203.0.113.22" });
     const walkBody = await walk.json();
     assert.deepEqual(walkBody.topics, ["walk"]);

@@ -93,6 +93,12 @@
     } else if (mode === "bubble-custom") {
       document.getElementById("hostile").remove();
       addScript({ "data-address": detected, "data-tooltip": "Homes near {{address}}" });
+    } else if (mode === "demo-inline") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-mode": "inline", "data-address": detected });
+    } else if (mode === "demo-popup") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-address": detected });
     } else if (mode === "show-script-wins") {
       document.getElementById("hostile").remove();
       const d = document.createElement("div");
@@ -137,6 +143,28 @@
       return "";
     }
     const CHIP_ORDER = "summary,demographics,people,safety,history,schools,market,amenities,walk,risk,similar";
+    const CHIP_LABELS = ["Summary", "Demographics", "Education & employment", "Crime", "City information", "Schools"];
+    const FACT_LABELS = ["Neighborhood population", "Median age", "Under 18", "Speak English", "Born in USA", "Population density", "City or town population"];
+    async function demographicsFactError(root) {
+      const chip = await waitFor(() => root.querySelector("[data-topic='demographics']"), 3000);
+      if (!chip) return "demographics chip missing";
+      root.querySelector("[data-topic='demographics']").click();
+      const ready = await waitFor(() => root.querySelectorAll(".facts .l").length >= FACT_LABELS.length, 4000);
+      if (!ready) return "facts missing: " + (root.textContent || "").slice(0, 240);
+      const labels = [...root.querySelectorAll(".facts .l")].map((n) => n.textContent.trim());
+      if (labels.join("|") !== FACT_LABELS.join("|")) return "fact labels " + labels.join("|");
+      const text = root.textContent || "";
+      if (/Homes in the neighborhood/.test(text)) return "omitted homes row was shown";
+      if (/Not available/.test(text)) return "placeholder shown";
+      if (/exclud|left out/i.test(text)) return "subtitle claims a field is excluded";
+      if (!/Census figures for the tract/.test(text)) return "subtitle missing";
+      if (/percentage_white|percentage_male/.test(text)) return "protected field shown";
+      return "";
+    }
+    function chipLabelError(root) {
+      const labels = [...root.querySelectorAll("[data-chips] .cl")].map((n) => n.textContent.trim());
+      return labels.slice(0, CHIP_LABELS.length).join("|") === CHIP_LABELS.join("|") ? "" : "chip labels " + labels.join("|");
+    }
 
     async function run() {
       const ok = await waitFor(() => {
@@ -173,6 +201,8 @@
         if (mode !== "limit") {
           const chipOrder = (root.querySelector("[data-chips]") || {}).getAttribute && root.querySelector("[data-chips]").getAttribute("data-order");
           if (chipOrder !== CHIP_ORDER) return fail("chip order " + chipOrder);
+          const labelErr = chipLabelError(root);
+          if (labelErr) return fail(labelErr);
           const grok = root.querySelector("[data-grok]");
           if (!grok || grok.hidden) return fail("grok hidden");
           const q = new URL(grok.href).searchParams.get("q") || "";
@@ -356,6 +386,21 @@
         return pass("custom tooltip");
       }
 
+      if (mode === "demo-inline" || mode === "demo-popup") {
+        const ready = await waitFor(() => /Asking about/.test(addr.textContent || ""), 3000);
+        if (!ready) return fail("address not shown: " + addr.textContent);
+        if (mode === "demo-popup") {
+          const launcher = root.querySelector("[data-launcher]");
+          const shown = await waitFor(() => launcher && !launcher.hidden, 3000);
+          if (!shown) return fail("launcher hidden");
+          launcher.click();
+          if (root.querySelector("[data-dialog]").hidden) return fail("dialog did not open");
+        }
+        const factErr = await demographicsFactError(root);
+        if (factErr) return fail(factErr);
+        return pass(mode === "demo-inline" ? "demographics inline" : "demographics popup");
+      }
+
       // popup + hostile host CSS
       const launcher = root.querySelector("[data-launcher]");
       const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
@@ -377,6 +422,8 @@
       if (launcher.getAttribute("aria-label") !== "Ask about the neighborhood") return fail("launcher aria");
       const chipOrder = root.querySelector("[data-chips]").getAttribute("data-order");
       if (chipOrder !== CHIP_ORDER) return fail("popup chip order " + chipOrder);
+      const labelErr = chipLabelError(root);
+      if (labelErr) return fail(labelErr);
 
       launcher.click();
       const dialog = root.querySelector("[data-dialog]");

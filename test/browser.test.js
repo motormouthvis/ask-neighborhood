@@ -25,6 +25,28 @@ function startServer() {
           res.end(JSON.stringify({ error: "upstream", message: "key leaked into the browser request" }));
           return;
         }
+        if (body.topic === "demographics") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            address: body.address,
+            live: true,
+            topics: ["demographics"],
+            answers: [{
+              title: "Demographics",
+              text: "Census figures for the tract around this home.",
+              facts: [
+                { label: "Neighborhood population", value: "4,120" },
+                { label: "Median age", value: "36.4" },
+                { label: "Under 18", value: "18%" },
+                { label: "Speak English", value: "91%" },
+                { label: "Born in USA", value: "78%" },
+                { label: "Population density", value: "2,590 per sq mi" },
+                { label: "City or town population", value: "498,715", sub: "Atlanta, GA" },
+              ],
+            }],
+          }));
+          return;
+        }
         res.writeHead(429, { "content-type": "application/json" });
         res.end(JSON.stringify({
           error: "limit_reached",
@@ -104,6 +126,9 @@ test("embed popup, inline, and limit message in a browser", { timeout: 120000 },
       ["/test/fixtures/harness.html?case=bubble", 1100, 800, "PASS bubble"],
       ["/test/fixtures/harness.html?case=bubble-off", 1100, 800, "PASS tooltip off"],
       ["/test/fixtures/harness.html?case=bubble-custom", 1100, 800, "PASS custom tooltip"],
+      ["/test/fixtures/harness.html?case=demo-inline", 1280, 800, "PASS demographics inline"],
+      ["/test/fixtures/harness.html?case=demo-popup", 1280, 800, "PASS demographics popup"],
+      ["/test/fixtures/harness.html?case=demo-popup", 390, 844, "PASS demographics popup"],
     ];
     for (const [path, width, height, expect] of cases) {
       const dom = await dumpDom(port, path, { width, height, budget: 8000 });
