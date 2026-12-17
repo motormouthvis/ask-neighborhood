@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>233 Peachtree Street NE, Atlanta, GA 30303 | Sample listing</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SingleFamilyResidence",
+    "name": "233 Peachtree Street NE",
+    "address": {
+      "@type": "PostalAddress",
+      "streetAddress": "233 Peachtree Street NE",
+      "addressLocality": "Atlanta",
+      "addressRegion": "GA",
+      "postalCode": "30303"
+    }
+  }
+  </script>
+  <style>
+    body { margin: 0; font-family: Georgia, "Iowan Old Style", serif; color: #1c1915; background: #f6f1e8; }
+    main { max-width: 720px; margin: 0 auto; padding: 28px 20px 120px; }
+    .price { font-family: system-ui, sans-serif; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: #6b5e4e; }
+    h1 { font-weight: 500; font-size: 34px; margin: 8px 0; }
+    .meta { font-family: system-ui, sans-serif; color: #4b433a; }
+    p { line-height: 1.5; }
+    .photo { height: 220px; border-radius: 16px; background: linear-gradient(160deg, #d9cbb8, #8ea399); margin: 18px 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="price">For sale · Downtown Atlanta</p>
+    <h1>233 Peachtree Street NE</h1>
+    <p class="meta">Atlanta, GA 30303 · 2 bed · 2 bath</p>
+    <div class="photo" role="img" aria-label="Photo placeholder"></div>
+    <p>A sample listing page. The Ask button floats over the page. It reads this address from the page title. Nothing here sets <code>data-address</code>.</p>
+    <p>The script tag is the plain one, so the embed opens as a pop-up. Escape or the X closes it. Talk to Grok sits in the panel with the question box.</p>
+  </main>
+  <!-- Pop-up is the default. No data-mode, no data-address: the detector reads the listing. -->
+  <script src="../../public/embed/ask.js" async></script>
+</body>
+</html>

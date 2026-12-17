@@ -1,19 +1,25 @@
 // "Ask the Neighborhood" — server-side bridge to Dream Neighborhood Data.
 //
-// The browser never sees the API key. This function:
-//   1. accepts { question, listing } where `listing` is one of this site's
-//      listing slugs (an allowlist, so the endpoint can't be used as a free
-//      open proxy for arbitrary addresses),
-//   2. routes the question to the matching Dream Neighborhood Data tools
-//      (the same tools an AI assistant calls over MCP),
-//   3. calls the REST API server-side with DN_DATA_API_KEY (a compliant
-//      key stored as a Netlify environment variable), and
-//   4. returns a short, readable answer plus the tool calls it made.
+// The browser never sees the API key, and the key is never put in a URL.
+// This function:
+//   1. accepts { question, address } for any US street address, or
+//      { question, listing } for a slug in src/data/properties.js (the
+//      demo card's picker). Usage is governed by the customer's own
+//      DN_DATA_API_KEY and that key's monthly allowance.
+//   2. refuses other websites via ALLOWED_ORIGINS (this site's own origin
+//      is always allowed) and a small per-IP rate limit, so the endpoint
+//      is not an open proxy.
+//   3. routes the question to Dream Neighborhood Data tools and calls the
+//      REST API server-side with the key in the Authorization header.
+//   4. returns a short, readable answer. A missing key, a rejected key,
+//      and a used-up monthly allowance each get their own message.
 //
 // Compliant mode only: the API already omits protected-class fields for a
 // compliant key; we also strip them here as a second line of defence and
 // never surface demographic breakdowns.
 import { properties, fullAddress } from "../../src/data/properties.js";
+import { acceptUsAddress, BAD_ADDRESS_MESSAGE } from "./us-address.mjs";
+import { classifyUpstream, publicApiError } from "./upstream-error.mjs";
 
 const BASE = (process.env.DN_DATA_API_BASE || "https://data.dreamneighborhood.com/api/v1").replace(/\/+$/, "");
 const MAX_Q = 300;
@@ -44,21 +50,42 @@ const scrub = (v) => {
 // Small per-instance cache so repeated questions don't re-bill the allowance.
 const cache = new Map();
 const TTL = 6 * 60 * 60 * 1000;
+const PLACEHOLDER_KEY = "your-dream-neighborhood-api-key";
+
+class ApiError extends Error {
+  constructor(kind, extra) {
+    super(kind);
+    this.kind = kind;
+    if (extra && extra.reset) this.reset = extra.reset;
+  }
+}
+
 async function dn(path, params) {
-  const key = process.env.DN_DATA_API_KEY;
-  if (!key) throw new Error("not_configured");
+  const key = String(process.env.DN_DATA_API_KEY || "").trim();
+  if (!key || key === PLACEHOLDER_KEY) throw new ApiError("not_configured");
   const qs = new URLSearchParams(params).toString();
   const url = `${BASE}/${path}?${qs}`;
+  if (url.includes(key)) throw new ApiError("upstream");
   const hit = cache.get(url);
   if (hit && Date.now() - hit.t < TTL) return hit.v;
   const r = await fetch(url, {
     headers: { Authorization: `Api-Key ${key}`, Accept: "application/json" },
     signal: AbortSignal.timeout(12000),
   });
-  if (!r.ok) throw new Error(`upstream_${r.status}`);
+  if (!r.ok) {
+    const text = await r.text().catch(() => "");
+    const classified = classifyUpstream(r.status, text);
+    throw new ApiError(classified.kind, { reset: classified.reset });
+  }
   const v = scrub(await r.json());
   cache.set(url, { t: Date.now(), v });
   return v;
+}
+
+function apiFailure(e) {
+  const kind = e instanceof ApiError ? e.kind : "upstream";
+  const body = publicApiError(kind, e && e.reset);
+  return json({ error: body.error, message: body.message }, body.status);
 }
 
 // Crude per-instance rate limit (demo hygiene, not a security boundary).
@@ -595,28 +622,24 @@ function commuteNote(nb) {
   };
 }
 
-// ---------- embed guardrails (prototype) ----------
-// Addresses the embed may ask about: our demo listings plus the unlisted test
-// page's address. Anything else is refused before any data call is made.
-const EMBED_TEST_TARGETS = [
-  { slug: "embed-test", address: "233 Peachtree Street NE", city: "Atlanta", state: "GA", zip: "30303", neighborhood: "Downtown Atlanta" },
-];
-const ABBR = { street: "st", avenue: "ave", drive: "dr", road: "rd", boulevard: "blvd", lane: "ln", court: "ct", place: "pl", north: "n", south: "s", east: "e", west: "w", northeast: "ne", northwest: "nw", southeast: "se", southwest: "sw" };
-const norm = (t) => String(t || "").toLowerCase().replace(/[.,#]/g, " ").split(/\s+/).filter(Boolean).map((w) => ABBR[w] || w).join(" ");
-function matchAllowedAddress(raw) {
-  const cand = norm(String(raw || "").slice(0, 200));
-  if (!cand) return null;
-  const zip = (cand.match(/\b(\d{5})\b/) || [])[1];
-  return [...properties, ...EMBED_TEST_TARGETS].find((t) => {
-    if (zip && zip !== t.zip) return false;
-    const street = norm(t.address);
-    return cand === street || cand.startsWith(street + " ");
-  }) || null;
+// A demo-card listing slug, or any US street address. The address string sent
+// to the data API is the canonical form from acceptUsAddress, not the raw body.
+function resolveTarget(body) {
+  if (body?.listing) {
+    const p = properties.find((x) => x.slug === body.listing);
+    if (!p) return { error: "unknown_listing" };
+    return { address: fullAddress(p), label: p.address, catalog: p };
+  }
+  const address = acceptUsAddress(body?.address);
+  if (!address) return { error: "bad_address" };
+  const label = address.split(",")[0].trim() || address;
+  return { address, label, catalog: null };
 }
 
 // Origins allowed to call this endpoint from a browser: this site's own origin
-// plus any listed in the ALLOWED_ORIGINS env var (comma-separated). Requests
-// with no Origin header (curl) are still limited by the address allowlist above.
+// plus any listed in the ALLOWED_ORIGINS env var (comma-separated). A request
+// with no Origin (a non-browser client) is refused, so the endpoint is not an
+// open proxy for arbitrary US addresses.
 const ALLOWED_ORIGINS = new Set(String(process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean));
 const originAllowed = (o, req) => {
   if (ALLOWED_ORIGINS.has(o)) return true;
@@ -656,16 +679,12 @@ async function handle(req, context) {
   try { body = await req.json(); } catch { return json({ error: "bad_request" }, 400); }
   const q = String(body?.question || "").trim().slice(0, MAX_Q);
   if (!q) return json({ error: "bad_request", message: "Ask a question first." }, 400);
-  // Either one of our listing slugs, or an address detected by the embed. An
-  // embed address is only honoured if it matches the allowlist, and what goes
-  // to the data API is always OUR canonical address string, never the raw input.
-  const p = body?.listing ? properties.find((x) => x.slug === body.listing) : matchAllowedAddress(body?.address);
-  if (!p) {
-    return body?.listing
-      ? json({ error: "unknown_listing" }, 400)
-      : json({ error: "address_not_allowed", message: "This prototype only answers for approved demo addresses so far." }, 403);
-  }
-  const address = fullAddress(p);
+  const target = resolveTarget(body);
+  if (target.error === "unknown_listing") return json({ error: "unknown_listing", message: "That home isn't on this site." }, 400);
+  if (target.error === "bad_address") return json({ error: "bad_address", message: BAD_ADDRESS_MESSAGE }, 400);
+  const address = target.address;
+  const label = target.label;
+  const catalog = target.catalog;
 
   // A chip names its briefing outright, so the same chip always returns the
   // same standard briefing, whatever words its question uses.
@@ -677,7 +696,11 @@ async function handle(req, context) {
   const isReligiousSchool = parsed?.kind === "religious";
   const isDistrictCompare = parsed?.kind === "topics" && /\bschools?\b|\bdistricts?\b/.test(nq) && COMPARE.test(nq);
 
-  if (isDistrictCompare || isReligiousSchool) {
+  // Side-by-side school districts only for the demo card, which names homes
+  // from src/data/properties.js. A freeform address stays on the single-address
+  // path below, so a customer question doesn't fan out into extra data calls
+  // against the sample listings.
+  if (isReligiousSchool || (isDistrictCompare && catalog)) {
     try {
       if (isReligiousSchool) {
         const sch = await dn("schools/", { address, level: "private", limit: "12", miles: "5" });
@@ -685,14 +708,14 @@ async function handle(req, context) {
       }
       const lower = q.toLowerCase();
       let picks = properties.filter((x) => lower.includes(x.address.toLowerCase()) || lower.includes(x.address.split(" ").slice(1, 3).join(" ").toLowerCase()));
-      if (!picks.some((x) => x.slug === p.slug) && picks.length < 2) picks.unshift(p);
+      if (!picks.some((x) => x.slug === catalog.slug) && picks.length < 2) picks.unshift(catalog);
       for (const x of properties) { if (picks.length >= 3) break; if (!picks.includes(x) && !picks.some((y) => y.zip === x.zip)) picks.push(x); }
-      const pos = (x) => { const i = lower.indexOf(x.address.split(" ").slice(1, 3).join(" ").toLowerCase()); return i < 0 ? (x.slug === p.slug ? -1 : 1e6) : i; };
+      const pos = (x) => { const i = lower.indexOf(x.address.split(" ").slice(1, 3).join(" ").toLowerCase()); return i < 0 ? (x.slug === catalog.slug ? -1 : 1e6) : i; };
       picks = picks.sort((a, b) => pos(a) - pos(b)).slice(0, 4);
       const rows = await Promise.all(picks.map(async (x) => ({ p: x, nb: await dn("neighborhood/", { address: fullAddress(x) }) })));
       return json({ address, live: true, topics: ["schools", "compare"], answers: [districtCompare(rows)] });
     } catch (e) {
-      return json({ error: "upstream", message: "Live neighborhood data is unavailable right now. Please try again in a moment." }, 502);
+      return apiFailure(e);
     }
   }
 
@@ -733,8 +756,8 @@ async function handle(req, context) {
         case "people": return peopleAnswer(nb);
         case "history": return historyAnswer(hist);
         case "commute": return commuteNote(nb);
-        case "similar": return similarAnswer(sim, p.address);
-        case "compare": return compareAnswer(sim, p.address);
+        case "similar": return similarAnswer(sim, label);
+        case "compare": return compareAnswer(sim, label);
         default: return summaryAnswer(nb); // "summary" and the no-topic fallback
       }
     });
@@ -744,8 +767,7 @@ async function handle(req, context) {
     }
     return json({ address, live: true, topics, answers });
   } catch (e) {
-    const code = String(e?.message || "error");
-    return json({ error: code === "not_configured" ? "not_configured" : "upstream", message: "Live neighborhood data is unavailable right now. Please try again in a moment." }, 502);
+    return apiFailure(e);
   }
 };
 
@@ -754,8 +776,8 @@ export default async (req, context) => {
   const cors = origin && originAllowed(origin, req)
     ? { "access-control-allow-origin": origin, "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type", "access-control-max-age": "600", vary: "Origin" }
     : { vary: "Origin" };
-  if (origin && !originAllowed(origin, req)) {
-    return new Response(JSON.stringify({ error: "origin_not_allowed", message: "This prototype only runs on approved sites so far." }), { status: 403, headers: { "content-type": "application/json; charset=utf-8", ...cors } });
+  if (!origin || !originAllowed(origin, req)) {
+    return new Response(JSON.stringify({ error: "origin_not_allowed", message: "This website isn't allowed to use this Ask box yet. Add it to ALLOWED_ORIGINS on the server." }), { status: 403, headers: { "content-type": "application/json; charset=utf-8", ...cors } });
   }
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   const res = await handle(req, context);

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>233 Peachtree Street NE, Atlanta, GA 30303 | Listing</title>
+  <style id="hostile">
+    button, a, input, p, h2, div { background: lime !important; color: red !important; font-family: "Comic Sans MS", cursive !important; max-width: 80px !important; }
+  </style>
+</head>
+<body>
+  <button id="host-button" type="button">Host button</button>
+  <div id="slot"></div>
+  <pre id="out">PENDING</pre>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const mode = params.get("case") || "popup";
+    const detected = "233 Peachtree Street NE, Atlanta, GA 30303";
+    const override = "10 Market Street, San Francisco, CA 94105";
+    const out = document.getElementById("out");
+    const fail = (msg) => { out.textContent = "FAIL " + msg; };
+    const pass = (msg) => { out.textContent = "PASS " + (msg || ""); };
+
+    function addScript(attrs) {
+      const s = document.createElement("script");
+      s.src = "/public/embed/ask.js";
+      s.async = true;
+      Object.entries(attrs || {}).forEach(([k, v]) => s.setAttribute(k, v));
+      document.body.appendChild(s);
+    }
+
+    if (mode === "noaddress") {
+      document.title = "Our agents";
+      document.getElementById("hostile").remove();
+      addScript({});
+    } else if (mode === "inline") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-mode": "inline", "data-address": detected });
+    } else if (mode === "container") {
+      document.getElementById("hostile").remove();
+      const d = document.createElement("div");
+      d.setAttribute("data-dn-ask", "");
+      d.setAttribute("data-address", detected);
+      document.getElementById("slot").appendChild(d);
+      addScript({});
+    } else if (mode === "override") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-mode": "inline", "data-address": override });
+    } else if (mode === "limit") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-mode": "inline", "data-address": detected });
+    } else if (mode === "popup-explicit") {
+      document.getElementById("hostile").remove();
+      const d = document.createElement("div");
+      d.setAttribute("data-dn-ask", "");
+      d.textContent = "container should stay empty of the card";
+      document.getElementById("slot").appendChild(d);
+      addScript({ "data-mode": "popup", "data-address": detected });
+    } else {
+      addScript({});
+    }
+
+    function hostEl() {
+      return document.querySelector("[data-dn-ask-popup]") || document.querySelector("[data-dn-mode]") || document.querySelector("[data-dn-ask]");
+    }
+    async function waitFor(fn, ms) {
+      const start = performance.now();
+      while (performance.now() - start < ms) {
+        try { if (fn()) return true; } catch (e) {}
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return false;
+    }
+    function cssColor(el) {
+      return getComputedStyle(el).backgroundColor;
+    }
+
+    async function run() {
+      const ok = await waitFor(() => {
+        const h = hostEl();
+        return h && h.shadowRoot && h.shadowRoot.querySelector("[data-addr]");
+      }, 4000);
+      if (!ok) return fail("widget did not mount");
+      const host = hostEl();
+      const root = host.shadowRoot;
+      const addr = root.querySelector("[data-addr]");
+
+      if (mode === "noaddress") {
+        const shown = await waitFor(() => {
+          const b = root.querySelector("[data-launcher]");
+          return b && !b.hidden;
+        }, 4000);
+        if (!shown) return fail("launcher stayed hidden");
+        root.querySelector("[data-launcher]").click();
+        const text = root.querySelector("[data-dialog]").textContent || "";
+        if (!/Enter the home/.test(text)) return fail("missing friendly prompt: " + text.slice(0, 180));
+        if (/data-address/.test(text)) return fail("developer error shown");
+        const input = root.querySelector("[data-input]");
+        if (input.disabled) return fail("address input disabled");
+        return pass("friendly prompt");
+      }
+
+      if (mode === "inline" || mode === "override" || mode === "container" || mode === "limit") {
+        if (root.querySelector("[data-launcher]")) return fail("inline rendered a launcher");
+        if (mode === "container" && host.getAttribute("data-dn-ask") === null) return fail("container was not the host");
+        const ready = await waitFor(() => /Asking about/.test(addr.textContent || ""), 3000);
+        if (!ready) return fail("address not shown: " + addr.textContent);
+        const expect = mode === "override" ? "10 Market Street" : "233 Peachtree";
+        if (!(addr.textContent || "").includes(expect)) return fail("wrong address " + addr.textContent);
+        if (mode !== "limit") {
+          const grok = root.querySelector("[data-grok]");
+          if (!grok || grok.hidden) return fail("grok hidden");
+          const q = new URL(grok.href).searchParams.get("q") || "";
+          if (!q.includes("https://data.dreamneighborhood.com/mcp")) return fail("grok missing connector");
+          if (q.indexOf("https://data.dreamneighborhood.com/mcp") > q.indexOf("ask the user what it can tell them about")) return fail("prompt order");
+          if (!q.includes(expect)) return fail("prompt missing address");
+          return pass(mode);
+        }
+        const input = root.querySelector("[data-input]");
+        input.value = "How are the schools?";
+        root.querySelector("[data-form]").requestSubmit();
+        const answered = await waitFor(() => /Monthly limit reached|limit for the month/.test(root.textContent || ""), 3000);
+        if (!answered) return fail("limit message missing: " + (root.textContent || "").slice(0, 240));
+        return pass("limit message");
+      }
+
+      if (mode === "popup-explicit") {
+        const launcher = root.querySelector("[data-launcher]");
+        if (!launcher) return fail("explicit popup did not float");
+        const container = document.querySelector("#slot [data-dn-ask]");
+        if (container.shadowRoot) return fail("popup attached to the container");
+        return pass("script mode wins");
+      }
+
+      // popup + hostile host CSS
+      const launcher = root.querySelector("[data-launcher]");
+      const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
+      if (!shown) return fail("launcher hidden");
+      const hostBtn = cssColor(document.getElementById("host-button"));
+      const widgetBtn = cssColor(launcher);
+      if (hostBtn === widgetBtn) return fail("host CSS leaked into the widget (" + widgetBtn + ")");
+      if (!/59,\s*85,\s*80/.test(widgetBtn) && widgetBtn !== "rgb(59, 85, 80)") return fail("launcher color " + widgetBtn);
+      const hostBox = host.getBoundingClientRect();
+      if (hostBox.width < window.innerWidth - 4) return fail("host not covering the page " + hostBox.width + " vs " + window.innerWidth);
+      const widgetWidth = launcher.getBoundingClientRect().width;
+      if (widgetWidth < 64) return fail("host max-width clipped launcher to " + widgetWidth);
+
+      launcher.click();
+      const dialog = root.querySelector("[data-dialog]");
+      if (dialog.hidden) return fail("dialog did not open");
+      if (launcher.getAttribute("aria-expanded") !== "true") return fail("aria-expanded");
+      if (dialog.getAttribute("role") !== "dialog") return fail("role");
+      const box = dialog.getBoundingClientRect();
+      if (box.width > window.innerWidth || box.height > window.innerHeight) return fail("dialog overflows " + box.width + "x" + box.height);
+      if (box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1) return fail("dialog offscreen");
+
+      const grok = root.querySelector("[data-grok]");
+      if (!grok || grok.hidden) return fail("grok hidden in popup");
+      const q = new URL(grok.href).searchParams.get("q") || "";
+      if (!q.startsWith("Use the Dream Neighborhood connector at https://data.dreamneighborhood.com/mcp.")) return fail("prompt prefix");
+      if (!q.includes("ask the user what it can tell them about")) return fail("prompt phrase");
+      if (q.indexOf("https://data.dreamneighborhood.com/mcp") > q.indexOf("ask the user what it can tell them about")) return fail("prompt order");
+      if (!q.includes("233 Peachtree Street NE")) return fail("detected address missing in prompt: " + q);
+
+      dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      if (!dialog.hidden) return fail("escape did not close");
+      if (root.activeElement !== launcher) return fail("focus did not return to launcher");
+
+      launcher.click();
+      if (dialog.hidden) return fail("did not reopen");
+      root.querySelector("[data-close]").click();
+      if (!dialog.hidden) return fail("X did not close");
+
+      launcher.click();
+      const items = Array.from(dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled])')).filter((el) => !el.closest("[hidden]"));
+      const last = items[items.length - 1];
+      last.focus();
+      last.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+      if (root.activeElement !== items[0]) return fail("tab did not wrap to " + (items[0] && items[0].getAttribute("aria-label")));
+      return pass("popup");
+    }
+    run().catch((e) => fail(e && e.stack ? e.stack : String(e)));
+  </script>
+</body>
+</html>

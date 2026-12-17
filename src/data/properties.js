@@ -1,7 +1,6 @@
-// Sample listings for the demo. Replace these with your own listings.
-// The card's address picker and the /api/ask allowlist both read this list:
-// the API only answers for addresses listed here (so it can't be used as an
-// open proxy for arbitrary addresses).
+// Sample listings for the demo card's address picker. /api/ask also accepts
+// any US street address (the embed). These slugs are only the homes the
+// on-site demo can pick from.
 export const properties = [
   {
     "slug": "2436-lake-view-ave",
