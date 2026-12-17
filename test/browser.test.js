@@ -99,6 +99,11 @@ test("embed popup, inline, and limit message in a browser", { timeout: 120000 },
       ["/test/fixtures/harness.html?case=show-talk-type", 1100, 800, "PASS talk needs an address"],
       ["/test/fixtures/harness.html?case=show-script-wins", 1100, 800, "PASS script show wins"],
       ["/test/fixtures/harness.html?case=show-container", 1100, 800, "PASS container talk"],
+      ["/test/fixtures/harness.html?case=size", 1280, 800, "PASS size"],
+      ["/test/fixtures/harness.html?case=size-phone", 390, 844, "PASS phone close"],
+      ["/test/fixtures/harness.html?case=bubble", 1100, 800, "PASS bubble"],
+      ["/test/fixtures/harness.html?case=bubble-off", 1100, 800, "PASS tooltip off"],
+      ["/test/fixtures/harness.html?case=bubble-custom", 1100, 800, "PASS custom tooltip"],
     ];
     for (const [path, width, height, expect] of cases) {
       const dom = await dumpDom(port, path, { width, height, budget: 8000 });

@@ -20,7 +20,7 @@
     <h1>Ask box, both modes</h1>
     <p>Build the embed first (<code>npm run build:embed</code>), then open this file from a static server at the repo root so <code>public/embed/ask.js</code> loads. Each frame is its own page, because one script tag mounts once.</p>
     <ul>
-      <li><strong>Pop-up</strong> (plain script tag): a floating Ask button. The address comes from the listing title. Escape or the X closes the panel. Talk to Grok is inside it.</li>
+      <li><strong>Pop-up</strong> (plain script tag): a floating “Ask about the neighborhood” button and a speech bubble. The address comes from the listing title. The panel can be resized on a desktop. Escape or the X closes it. Talk to Grok is inside it.</li>
       <li><strong>Inline</strong> (<code>data-mode="inline"</code>): the box sits in the page. A <code>&lt;div data-dn-ask&gt;</code> does the same thing without the attribute.</li>
       <li><strong>Talk only</strong> (<code>data-show="talk"</code>): the panel shows the address and Talk to Grok.</li>
       <li><strong>Ask only</strong> (<code>data-show="ask"</code>): the question box, without Talk to Grok.</li>

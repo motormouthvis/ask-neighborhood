@@ -5,6 +5,9 @@ import { acceptUsAddress } from "../netlify/functions/us-address.mjs";
 import { classifyUpstream, publicApiError, API_MESSAGES } from "../netlify/functions/upstream-error.mjs";
 import { buildGrokPrompt, grokHref, DN_MCP_URL, GROK_PROMPT_PREFIX } from "../embed/grok-prompt.js";
 import { resolveMode, resolveShow } from "../embed/mode.js";
+import { CHIP_IDS, CHIP_LABELS, CHIPS_SHOWN } from "../src/data/chips.js";
+import { bubbleText, resolveTooltip, streetOf, BUBBLE_ASK, BUBBLE_TALK } from "../embed/bubble.js";
+import { clampSize, defaultSize, expandedSize, parseStored, isPhone, PANEL_MIN_W, PANEL_MIN_H, PANEL_SIZE_KEY } from "../embed/panel-size.js";
 
 process.env.ALLOWED_ORIGINS = "https://homes.example";
 process.env.DN_DATA_API_KEY = "";
@@ -43,6 +46,75 @@ test("mode: plain script is popup; inline via attribute or container", () => {
   assert.equal(resolveMode({ hasContainer: true, containerMode: "inline", scriptMode: "popup" }), "popup");
   assert.equal(resolveMode({ containerMode: "inline" }), "inline");
   assert.equal(resolveMode({ scriptMode: "sideways", hasContainer: false }), "popup");
+});
+
+test("topic chips keep the original card order in both modes", () => {
+  assert.deepEqual(CHIP_IDS, [
+    "summary", "people", "safety", "history", "schools", "market", "amenities", "risk", "similar",
+  ]);
+  assert.deepEqual(CHIP_LABELS, [
+    "Summary", "Education & employment", "Crime", "City information", "Schools",
+    "Housing & market", "What's nearby", "Flood & fire risk", "Similar neighborhoods",
+  ]);
+  assert.equal(CHIPS_SHOWN, 6);
+  const embed = readFileSync(new URL("../embed/ask-embed.js", import.meta.url), "utf8");
+  const astro = readFileSync(new URL("../src/components/AskNeighborhood.astro", import.meta.url), "utf8");
+  assert.match(embed, /src\/data\/chips\.js/);
+  assert.match(astro, /data\/chips\.js/);
+  assert.equal(embed.includes("most-asked"), false);
+  assert.equal(astro.includes("most-asked"), false);
+  assert.equal(embed.includes('const TOPIC_IDS = ['), false);
+  assert.equal(astro.includes('const TOPIC_IDS = ["summary"'), false);
+});
+
+test("bubble uses the street, and a false tooltip is off", () => {
+  assert.equal(streetOf("233 Peachtree Street NE, Atlanta, GA 30303"), "233 Peachtree Street NE");
+  assert.equal(
+    bubbleText({ address: "233 Peachtree Street NE, Atlanta, GA 30303", talkOnly: false, template: "", enabled: true }),
+    "Ask about the neighborhood around 233 Peachtree Street NE",
+  );
+  assert.equal(
+    bubbleText({ address: "10 Market Street, San Francisco, CA 94105", talkOnly: true, template: "", enabled: true }),
+    "Talk to Grok about the neighborhood around 10 Market Street",
+  );
+  assert.equal(bubbleText({ address: "", talkOnly: false, template: "", enabled: true }), "");
+  assert.equal(bubbleText({ address: ADDR, talkOnly: false, template: "", enabled: false }), "");
+  assert.equal(
+    bubbleText({ address: ADDR, talkOnly: false, template: "Homes near {{address}}", enabled: true }),
+    "Homes near 233 Peachtree Street NE",
+  );
+  assert.deepEqual(resolveTooltip(undefined), { enabled: true, template: "" });
+  assert.deepEqual(resolveTooltip("false"), { enabled: false, template: "" });
+  assert.deepEqual(resolveTooltip("Off"), { enabled: false, template: "" });
+  assert.equal(BUBBLE_ASK.includes("{{address}}"), true);
+  assert.equal(BUBBLE_TALK.includes("Talk to Grok"), true);
+});
+
+test("panel size clamps into the viewport and can be restored", () => {
+  const tiny = clampSize(10, 10, 1280, 800);
+  assert.equal(tiny.width, PANEL_MIN_W);
+  assert.equal(tiny.height, PANEL_MIN_H);
+  const saved = clampSize(480, 500, 1280, 800);
+  assert.deepEqual(saved, { width: 480, height: 500 });
+  const huge = clampSize(9000, 9000, 1280, 800);
+  assert.equal(huge.width, 1280 - 32);
+  assert.equal(huge.height, 800 - 96);
+  assert.deepEqual(expandedSize(1280, 800), huge);
+  const short = clampSize(9000, 9000, 1280, 400);
+  assert.equal(short.height, 400 - 96);
+  assert.ok(short.height < PANEL_MIN_H);
+  const start = defaultSize(1280, 800);
+  assert.ok(start.width >= 520);
+  assert.ok(start.height >= 600);
+  assert.equal(isPhone(390), true);
+  assert.equal(isPhone(800), false);
+  assert.equal(parseStored("nope"), null);
+  assert.equal(parseStored(null), null);
+  assert.equal(parseStored(undefined), null);
+  assert.deepEqual(parseStored(JSON.stringify({ userWidth: 480, userHeight: 500, expanded: true })), {
+    userWidth: 480, userHeight: 500, expanded: true,
+  });
+  assert.equal(PANEL_SIZE_KEY, "dn_ask_panel_size");
 });
 
 test("data-show picks ask, talk, or both, and unknown values show both", () => {
@@ -211,6 +283,9 @@ test("readme documents customer setup and both snippets", () => {
   assert.match(readme, /data-show="ask"/);
   assert.match(readme, /data-show="talk"/);
   assert.match(readme, /data-show="ask,talk"/);
+  assert.match(readme, /Ask about the neighborhood/);
+  assert.match(readme, /data-tooltip="false"/);
+  assert.match(readme, /\{\{address\}\}/);
   assert.match(readme, /https:\/\/data\.dreamneighborhood\.com\/mcp/);
   assert.equal(readme.includes("only answers for addresses in"), false);
 });

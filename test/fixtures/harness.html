@@ -77,6 +77,22 @@
       d.setAttribute("data-address", detected);
       document.getElementById("slot").appendChild(d);
       addScript({});
+    } else if (mode === "size") {
+      localStorage.setItem("dn_ask_panel_size", JSON.stringify({ userWidth: 10, userHeight: 10, expanded: false }));
+      document.getElementById("hostile").remove();
+      addScript({ "data-address": detected });
+    } else if (mode === "size-phone") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-address": detected });
+    } else if (mode === "bubble") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-address": detected });
+    } else if (mode === "bubble-off") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-address": detected, "data-tooltip": "false" });
+    } else if (mode === "bubble-custom") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-address": detected, "data-tooltip": "Homes near {{address}}" });
     } else if (mode === "show-script-wins") {
       document.getElementById("hostile").remove();
       const d = document.createElement("div");
@@ -103,6 +119,24 @@
     function cssColor(el) {
       return getComputedStyle(el).backgroundColor;
     }
+    function overlap(a, b) {
+      return a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+    }
+    function closeOk(root) {
+      const x = root.querySelector("[data-close]");
+      if (!x) return "no close button";
+      const box = x.getBoundingClientRect();
+      const cs = getComputedStyle(x);
+      if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) return "close not displayed";
+      if (box.width < 40 || box.height < 40) return "close tap target " + Math.round(box.width) + "x" + Math.round(box.height);
+      if (box.top < -1 || box.left < -1 || box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1) return "close offscreen";
+      const expand = root.querySelector("[data-expand]");
+      if (expand && getComputedStyle(expand).display !== "none" && overlap(box, expand.getBoundingClientRect())) return "close covered by expand";
+      const corner = root.querySelector("[data-resize='corner']");
+      if (corner && getComputedStyle(corner).display !== "none" && overlap(box, corner.getBoundingClientRect())) return "close covered by resize handle";
+      return "";
+    }
+    const CHIP_ORDER = "summary,people,safety,history,schools,market,amenities,risk,similar";
 
     async function run() {
       const ok = await waitFor(() => {
@@ -137,6 +171,8 @@
         const expect = mode === "override" ? "10 Market Street" : "233 Peachtree";
         if (!(addr.textContent || "").includes(expect)) return fail("wrong address " + addr.textContent);
         if (mode !== "limit") {
+          const chipOrder = (root.querySelector("[data-chips]") || {}).getAttribute && root.querySelector("[data-chips]").getAttribute("data-order");
+          if (chipOrder !== CHIP_ORDER) return fail("chip order " + chipOrder);
           const grok = root.querySelector("[data-grok]");
           if (!grok || grok.hidden) return fail("grok hidden");
           const q = new URL(grok.href).searchParams.get("q") || "";
@@ -185,7 +221,9 @@
         const launcher = root.querySelector("[data-launcher]");
         const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
         if (!shown) return fail("talk launcher hidden");
-        if ((launcher.textContent || "").trim() !== "Talk") return fail("launcher label " + launcher.textContent);
+        if (launcher.getAttribute("aria-label") !== "Ask about the neighborhood") return fail("talk aria " + launcher.getAttribute("aria-label"));
+        const tip = root.querySelector("[data-bubble-text]");
+        if (!tip || (tip.textContent || "").indexOf("Talk to Grok about the neighborhood around 233 Peachtree Street NE") < 0) return fail("talk bubble " + (tip && tip.textContent));
         launcher.click();
         const dialog = root.querySelector("[data-dialog]");
         if (dialog.hidden) return fail("talk dialog did not open");
@@ -226,6 +264,98 @@
         return pass("script mode wins");
       }
 
+      if (mode === "size") {
+        const launcher = root.querySelector("[data-launcher]");
+        const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
+        if (!shown) return fail("size launcher hidden");
+        launcher.click();
+        const dialog = root.querySelector("[data-dialog]");
+        const minBox = dialog.getBoundingClientRect();
+        if (minBox.width < 300 || minBox.width > 360) return fail("min width " + minBox.width);
+        if (minBox.height < 400 || minBox.height > 460) return fail("min height " + minBox.height);
+        let bad = closeOk(root);
+        if (bad) return fail("min " + bad);
+        root.querySelector("[data-expand]").click();
+        const big = dialog.getBoundingClientRect();
+        if (big.width < window.innerWidth - 80) return fail("expanded width " + big.width);
+        if (root.querySelector("[data-expand]").getAttribute("aria-pressed") !== "true") return fail("expand not pressed");
+        if (root.querySelector("[data-expand]").getAttribute("aria-label") !== "Restore size") return fail("restore label");
+        bad = closeOk(root);
+        if (bad) return fail("expanded " + bad);
+        const stored = JSON.parse(localStorage.getItem("dn_ask_panel_size") || "{}");
+        if (!stored.expanded) return fail("expanded size not saved");
+        if (stored.userWidth !== 10) return fail("saved size was replaced by the clamp " + stored.userWidth);
+        launcher.click();
+        if (!dialog.hidden) return fail("launcher did not close the expanded panel");
+        launcher.click();
+        if (dialog.hidden) return fail("panel did not reopen");
+        if (dialog.getBoundingClientRect().width < window.innerWidth - 80) return fail("expanded size not restored");
+        bad = closeOk(root);
+        if (bad) return fail("reopened " + bad);
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        root.querySelector("[data-dialog]").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        if (!dialog.hidden) return fail("escape did not close expanded panel");
+        return pass("size");
+      }
+
+      if (mode === "size-phone") {
+        const launcher = root.querySelector("[data-launcher]");
+        const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
+        if (!shown) return fail("phone launcher hidden");
+        if (getComputedStyle(launcher.querySelector("[data-label-short]")).display === "none") return fail("phone label not shortened");
+        launcher.click();
+        const dialog = root.querySelector("[data-dialog]");
+        const box = dialog.getBoundingClientRect();
+        if (box.width < window.innerWidth - 4) return fail("phone panel width " + box.width);
+        if (box.height < window.innerHeight - 4) return fail("phone panel height " + box.height);
+        if (getComputedStyle(root.querySelector("[data-expand]")).display !== "none") return fail("expand shown on phone");
+        if (getComputedStyle(root.querySelector("[data-resize='corner']")).display !== "none") return fail("resize shown on phone");
+        const bad = closeOk(root);
+        if (bad) return fail("phone " + bad);
+        launcher.click();
+        if (!dialog.hidden) return fail("phone launcher did not close");
+        return pass("phone close");
+      }
+
+      if (mode === "bubble") {
+        const launcher = root.querySelector("[data-launcher]");
+        const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
+        if (!shown) return fail("bubble launcher hidden");
+        const bubble = root.querySelector("[data-bubble]");
+        const text = root.querySelector("[data-bubble-text]");
+        if (!bubble || bubble.hidden) return fail("bubble not auto shown");
+        if ((text.textContent || "") !== "Ask about the neighborhood around 233 Peachtree Street NE") return fail("bubble text " + text.textContent);
+        if (launcher.getAttribute("aria-describedby") !== "dn-ask-tip") return fail("bubble not described");
+        root.querySelector("[data-bubble-dismiss]").click();
+        if (!bubble.hidden) return fail("dismiss left the bubble up");
+        if (sessionStorage.getItem("dn_ask_bubble_dismissed") !== "1") return fail("dismiss not remembered");
+        root.querySelector("[data-dock]").dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+        if (bubble.hidden) return fail("hover did not show the bubble");
+        root.querySelector("[data-dock]").dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
+        if (!bubble.hidden) return fail("bubble stayed after hover");
+        return pass("bubble");
+      }
+
+      if (mode === "bubble-off") {
+        const launcher = root.querySelector("[data-launcher]");
+        const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
+        if (!shown) return fail("launcher hidden");
+        const bubble = root.querySelector("[data-bubble]");
+        if (!bubble.hidden) return fail("tooltip false still shown");
+        root.querySelector("[data-dock]").dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+        if (!bubble.hidden) return fail("tooltip false shown on hover");
+        return pass("tooltip off");
+      }
+
+      if (mode === "bubble-custom") {
+        const launcher = root.querySelector("[data-launcher]");
+        const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
+        if (!shown) return fail("launcher hidden");
+        const text = (root.querySelector("[data-bubble-text]") || {}).textContent || "";
+        if (text !== "Homes near 233 Peachtree Street NE") return fail("custom bubble " + text);
+        return pass("custom tooltip");
+      }
+
       // popup + hostile host CSS
       const launcher = root.querySelector("[data-launcher]");
       const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
@@ -238,6 +368,15 @@
       if (hostBox.width < window.innerWidth - 4) return fail("host not covering the page " + hostBox.width + " vs " + window.innerWidth);
       const widgetWidth = launcher.getBoundingClientRect().width;
       if (widgetWidth < 64) return fail("host max-width clipped launcher to " + widgetWidth);
+
+      const longLabel = launcher.querySelector("[data-label-long]");
+      if (window.innerWidth > 640) {
+        if (getComputedStyle(longLabel).display === "none") return fail("desktop label hidden");
+        if (longLabel.textContent !== "Ask about the neighborhood") return fail("desktop label " + longLabel.textContent);
+      }
+      if (launcher.getAttribute("aria-label") !== "Ask about the neighborhood") return fail("launcher aria");
+      const chipOrder = root.querySelector("[data-chips]").getAttribute("data-order");
+      if (chipOrder !== CHIP_ORDER) return fail("popup chip order " + chipOrder);
 
       launcher.click();
       const dialog = root.querySelector("[data-dialog]");
@@ -266,11 +405,11 @@
       if (!dialog.hidden) return fail("X did not close");
 
       launcher.click();
-      const items = Array.from(dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled])')).filter((el) => !el.closest("[hidden]"));
+      const items = Array.from(dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex="0"]')).filter((el) => !el.closest("[hidden]") && el.getClientRects().length > 0);
       const last = items[items.length - 1];
       last.focus();
       last.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
-      if (root.activeElement !== items[0]) return fail("tab did not wrap to " + (items[0] && items[0].getAttribute("aria-label")));
+      if (root.activeElement !== items[0]) return fail("tab did not wrap to " + (items[0] && (items[0].getAttribute("aria-label") || items[0].tagName)));
       return pass("popup");
     }
     run().catch((e) => fail(e && e.stack ? e.stack : String(e)));

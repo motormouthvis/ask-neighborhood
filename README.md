@@ -65,7 +65,7 @@ The built file is `https://YOUR-SITE.example/embed/ask.js` (the `ask.js` that `n
 
 ### Pop-up (default)
 
-A plain script tag shows a small **Ask** button fixed to the corner. Clicking it opens a panel with the ask box and **Talk to Grok**. Escape or the X closes it.
+A plain script tag shows an **Ask about the neighborhood** button fixed to the corner (it shortens to **Ask** on a narrow phone). A speech bubble next to it reads “Ask about the neighborhood around” the listing’s street. It shows on load, a small X dismisses it for the rest of the browser session, and it comes back on hover. Clicking the button opens a panel with the ask box and **Talk to Grok**. On a desktop the panel starts large enough to read, and the buyer can drag the top and left edges or the top-left corner to resize it. The size is remembered in this browser. An expand button in the header toggles a large size. On a phone the panel is full screen and does not resize. Escape, the header X, or the launcher again closes it. The X stays in the header.
 
 ```html
 <script src="https://YOUR-SITE.example/embed/ask.js" async></script>
@@ -108,6 +108,14 @@ Spaces around the comma are fine, and `talk,ask` is the same as `ask,talk`. A na
 
 ```html
 <script src="https://YOUR-SITE.example/embed/ask.js" async data-show="talk"></script>
+```
+
+`data-show="talk"` uses the same launcher. Its bubble reads “Talk to Grok about the neighborhood around” the street.
+
+`data-tooltip` replaces the bubble. `{{address}}` is the street, up to the first comma. `data-tooltip="false"` turns the bubble off. The script tag wins over the container.
+
+```html
+<script src="https://YOUR-SITE.example/embed/ask.js" async data-tooltip="Ask about the neighborhood around {{address}}"></script>
 ```
 
 ```html

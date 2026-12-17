@@ -125,6 +125,7 @@ const addresses = Object.fromEntries(choices.map((c) => [c.slug, c.address]));
 </section>
 
 <script>
+  import { CHIP, CHIP_IDS, CHIPS_SHOWN, topicOrder } from "../data/chips.js";
   type Fact = { label: string; value: string; sub?: string | null };
   type Answer = { title: string; text: string; facts?: Fact[]; table?: { cols: { head: string; cells: string[] }[]; rows: string[] }; source?: string };
   type Entry = { el: HTMLElement; slug: string; slug2: string; topic: string | null; q: string };
@@ -132,20 +133,7 @@ const addresses = Object.fromEntries(choices.map((c) => [c.slug, c.address]));
   const COOKIE = "dn_ask_topics";
   const COOKIE_MAX = 1000;
   const PREFS_KEY = "dn_ask_prefs";
-  // Chip priority follows the Dream Neighborhood widget's own tab order.
-  const TOPIC_IDS = ["summary", "people", "safety", "history", "schools", "market", "amenities", "risk", "similar"];
-  const CHIPS_SHOWN = 6;
-  const CHIP: Record<string, [string, string]> = {
-    summary: ["Summary", "Give me a summary of this neighborhood."],
-    people: ["Education & employment", "What are education and jobs like here?"],
-    safety: ["Crime", "What's crime like here?"],
-    history: ["City information", "Tell me about this city."],
-    schools: ["Schools", "What are the schools like?"],
-    market: ["Housing & market", "What's the housing market like?"],
-    amenities: ["What's nearby", "What's nearby?"],
-    risk: ["Flood & fire risk", "What's the flood and fire risk?"],
-    similar: ["Similar neighborhoods", "Which neighborhoods are similar to this one?"],
-  };
+  const TOPIC_IDS = CHIP_IDS;
   const TOPIC_RE: Record<string, RegExp> = {
     summary: /\bsummar(y|ies|ize|ise)\b|\boverview\b|snapshot|at a glance|big picture/i,
     people: /income|earn|educat|degree|college|employ|jobs?\b/i,
@@ -328,18 +316,8 @@ const addresses = Object.fromEntries(choices.map((c) => [c.slug, c.address]));
       renderChips();
     }
 
-    // Chip order is worked out once when the box loads (most-asked topics first), so
-    // chips never rearrange themselves while the buyer is using the box. Summary is
-    // not in this list: it lives in the fixed first slot (after Compare, when two homes are picked).
-    function computeOrder() {
-      const { t } = readTopics();
-      const rank = (k: string) => TOPIC_IDS.indexOf(k);
-      const rest = TOPIC_IDS.filter((k) => k !== "summary");
-      const asked = Object.keys(t).filter((k) => k !== "summary").sort((a, b) => t[b] - t[a] || rank(a) - rank(b));
-      return asked.concat(rest.filter((k) => !asked.includes(k)));
-    }
-    let topicOrder = computeOrder();
-    function chipOrder() { return { order: topicOrder }; }
+    // Same locked order as the embed. Summary stays in the first slot.
+    function chipOrder() { return { order: topicOrder() }; }
     function renderChips() {
       const focusedKey = chipsEl.contains(document.activeElement) ? (document.activeElement as HTMLElement).getAttribute("data-chip") : null;
       chipsEl.textContent = "";
@@ -390,7 +368,7 @@ const addresses = Object.fromEntries(choices.map((c) => [c.slug, c.address]));
     root.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && settingsOpen) { setPop(false); chipsEl.querySelector<HTMLElement>('[data-chip="settings"]')?.focus(); }
     });
-    forgetBtn?.addEventListener("click", () => { clearTopics(); topicOrder = computeOrder(); renderChips(); });
+    forgetBtn?.addEventListener("click", () => { clearTopics(); renderChips(); });
 
 
 
