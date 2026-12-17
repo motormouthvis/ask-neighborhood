@@ -93,6 +93,12 @@ test("embed popup, inline, and limit message in a browser", { timeout: 120000 },
       ["/test/fixtures/harness.html?case=noaddress", 1100, 800, "PASS friendly prompt"],
       ["/test/fixtures/harness.html?case=limit", 1100, 800, "PASS limit message"],
       ["/test/fixtures/harness.html?case=popup-explicit", 1100, 800, "PASS script mode wins"],
+      ["/test/fixtures/harness.html?case=show-ask", 1100, 800, "PASS ask only"],
+      ["/test/fixtures/harness.html?case=show-talk", 1100, 800, "PASS talk only"],
+      ["/test/fixtures/harness.html?case=show-unknown", 1100, 800, "PASS unknown shows both"],
+      ["/test/fixtures/harness.html?case=show-talk-type", 1100, 800, "PASS talk needs an address"],
+      ["/test/fixtures/harness.html?case=show-script-wins", 1100, 800, "PASS script show wins"],
+      ["/test/fixtures/harness.html?case=show-container", 1100, 800, "PASS container talk"],
     ];
     for (const [path, width, height, expect] of cases) {
       const dom = await dumpDom(port, path, { width, height, budget: 8000 });

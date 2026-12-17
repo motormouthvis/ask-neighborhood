@@ -14,7 +14,7 @@ It is fair-housing compliant by design: questions about who lives in an area (ra
 | --- | --- |
 | `src/components/AskNeighborhood.astro` | The card (Astro component, Tailwind classes) |
 | `netlify/functions/ask.mjs` | Server-side `/api/ask` endpoint (Netlify Function). Routes the question to Dream Neighborhood data API calls and returns the answer. The API key never reaches the browser. |
-| `embed/ask-embed.js` | Embeddable version for any website (one `<script>` tag, Shadow DOM). Pop-up by default; inline with `data-mode="inline"` or a `data-dn-ask` container |
+| `embed/ask-embed.js` | Embeddable version for any website (one `<script>` tag, Shadow DOM). Pop-up by default; inline with `data-mode="inline"` or a `data-dn-ask` container. `data-show` picks the question box, Talk to Grok, or both |
 | `src/pages/index.astro` | Tiny demo page that renders the card |
 | `src/data/properties.js` | Three sample listings. Replace with your own. |
 | `src/components/Icon.astro`, `src/styles/global.css` | Icons and Tailwind theme used by the card |
@@ -93,6 +93,31 @@ or place a container where the box should sit. A container is inline unless the 
 ```
 
 `data-mode` on the script tag wins over the container. The values are `popup` and `inline` (`pop-up` is accepted as popup).
+
+### Which experiences
+
+`data-show` chooses the question box, Talk to Grok, or both. Set it on the script tag or on `[data-dn-ask]`. The script tag wins when both are set. The default is both.
+
+| Value | What the buyer sees |
+| --- | --- |
+| `ask` | The neighborhood question box |
+| `talk` | The address and the Talk to Grok button. A detected or typed address is still required. |
+| `ask,talk` | Both. This is the default. |
+
+Spaces around the comma are fine, and `talk,ask` is the same as `ask,talk`. A name the embed doesn't know (`voice`, `ask,voice`) shows both.
+
+```html
+<script src="https://YOUR-SITE.example/embed/ask.js" async data-show="talk"></script>
+```
+
+```html
+<script src="https://YOUR-SITE.example/embed/ask.js" async data-mode="inline" data-show="ask"></script>
+```
+
+```html
+<div data-dn-ask data-show="ask,talk" data-address="123 Main St, Springfield, IL 62701"></div>
+<script src="https://YOUR-SITE.example/embed/ask.js" async></script>
+```
 
 ### Address, Talk to Grok, and other options
 

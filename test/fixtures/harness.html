@@ -56,6 +56,35 @@
       d.textContent = "container should stay empty of the card";
       document.getElementById("slot").appendChild(d);
       addScript({ "data-mode": "popup", "data-address": detected });
+    } else if (mode === "show-ask") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-mode": "inline", "data-show": "ask", "data-address": detected });
+    } else if (mode === "show-talk") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-show": "talk" });
+    } else if (mode === "show-unknown") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-mode": "inline", "data-show": "ask,voice", "data-address": detected });
+    } else if (mode === "show-talk-type") {
+      document.title = "Our agents";
+      document.getElementById("hostile").remove();
+      addScript({ "data-show": "talk" });
+    } else if (mode === "show-container") {
+      document.getElementById("hostile").remove();
+      const d = document.createElement("div");
+      d.setAttribute("data-dn-ask", "");
+      d.setAttribute("data-show", "talk");
+      d.setAttribute("data-address", detected);
+      document.getElementById("slot").appendChild(d);
+      addScript({});
+    } else if (mode === "show-script-wins") {
+      document.getElementById("hostile").remove();
+      const d = document.createElement("div");
+      d.setAttribute("data-dn-ask", "");
+      d.setAttribute("data-show", "talk");
+      d.setAttribute("data-address", detected);
+      document.getElementById("slot").appendChild(d);
+      addScript({ "data-mode": "inline", "data-show": "ask" });
     } else {
       addScript({});
     }
@@ -122,6 +151,71 @@
         const answered = await waitFor(() => /Monthly limit reached|limit for the month/.test(root.textContent || ""), 3000);
         if (!answered) return fail("limit message missing: " + (root.textContent || "").slice(0, 240));
         return pass("limit message");
+      }
+
+      if (mode === "show-ask" || mode === "show-unknown" || mode === "show-script-wins") {
+        const ready = await waitFor(() => /Asking about/.test(addr.textContent || ""), 3000);
+        if (!ready) return fail("address not shown: " + addr.textContent);
+        const form = root.querySelector("[data-form]");
+        const grok = root.querySelector("[data-grok]");
+        if (!form || form.hidden) return fail("question box hidden");
+        if (mode === "show-ask" || mode === "show-script-wins") {
+          if (grok && !grok.hidden) return fail("talk button shown for ask-only");
+          if (host.getAttribute("data-dn-show") !== "ask") return fail("show attr " + host.getAttribute("data-dn-show"));
+          return pass(mode === "show-ask" ? "ask only" : "script show wins");
+        }
+        if (!grok || grok.hidden) return fail("unknown value hid talk");
+        if (host.getAttribute("data-dn-show") !== "ask,talk") return fail("unknown did not fall back");
+        return pass("unknown shows both");
+      }
+
+      if (mode === "show-container") {
+        if (root.querySelector("[data-launcher]")) return fail("container talk rendered a launcher");
+        const ready = await waitFor(() => /Talking about/.test(addr.textContent || ""), 3000);
+        if (!ready) return fail("container talk address: " + addr.textContent);
+        const form = root.querySelector("[data-form]");
+        const grok = root.querySelector("[data-grok]");
+        if (!form.hidden) return fail("container talk still shows the question box");
+        if (!grok || grok.hidden) return fail("container talk hid grok");
+        if (host.getAttribute("data-dn-show") !== "talk") return fail("container show " + host.getAttribute("data-dn-show"));
+        return pass("container talk");
+      }
+
+      if (mode === "show-talk") {
+        const launcher = root.querySelector("[data-launcher]");
+        const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
+        if (!shown) return fail("talk launcher hidden");
+        if ((launcher.textContent || "").trim() !== "Talk") return fail("launcher label " + launcher.textContent);
+        launcher.click();
+        const dialog = root.querySelector("[data-dialog]");
+        if (dialog.hidden) return fail("talk dialog did not open");
+        const ready = await waitFor(() => /Talking about/.test(addr.textContent || "") && addr.textContent.includes("233 Peachtree"), 3000);
+        if (!ready) return fail("talk address: " + addr.textContent);
+        const form = root.querySelector("[data-form]");
+        const grok = root.querySelector("[data-grok]");
+        if (!form.hidden) return fail("question box shown in talk-only");
+        if (root.querySelector("[data-chips]") && !root.querySelector("[data-chips]").hidden) return fail("chips shown in talk-only");
+        if (!grok || grok.hidden) return fail("grok hidden in talk-only");
+        const q = new URL(grok.href).searchParams.get("q") || "";
+        if (!q.includes("https://data.dreamneighborhood.com/mcp")) return fail("talk prompt missing connector");
+        if (!q.includes("233 Peachtree Street NE")) return fail("talk prompt missing address");
+        if (root.querySelector("#t").textContent !== "Talk about this home") return fail("talk title");
+        return pass("talk only");
+      }
+
+      if (mode === "show-talk-type") {
+        const launcher = root.querySelector("[data-launcher]");
+        const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
+        if (!shown) return fail("talk launcher stayed hidden");
+        launcher.click();
+        const text = root.querySelector("[data-dialog]").textContent || "";
+        if (!/Enter the home/.test(text)) return fail("missing type prompt: " + text.slice(0, 180));
+        if (/data-address/.test(text)) return fail("developer error shown");
+        const form = root.querySelector("[data-form]");
+        const grok = root.querySelector("[data-grok]");
+        if (!form || form.hidden) return fail("no way to type an address");
+        if (grok && !grok.hidden) return fail("grok shown before an address");
+        return pass("talk needs an address");
       }
 
       if (mode === "popup-explicit") {

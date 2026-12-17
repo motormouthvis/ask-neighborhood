@@ -22,6 +22,8 @@
     <ul>
       <li><strong>Pop-up</strong> (plain script tag): a floating Ask button. The address comes from the listing title. Escape or the X closes the panel. Talk to Grok is inside it.</li>
       <li><strong>Inline</strong> (<code>data-mode="inline"</code>): the box sits in the page. A <code>&lt;div data-dn-ask&gt;</code> does the same thing without the attribute.</li>
+      <li><strong>Talk only</strong> (<code>data-show="talk"</code>): the panel shows the address and Talk to Grok.</li>
+      <li><strong>Ask only</strong> (<code>data-show="ask"</code>): the question box, without Talk to Grok.</li>
     </ul>
   </header>
   <section>
@@ -31,6 +33,14 @@
   <section>
     <h2>Inline</h2>
     <iframe title="Inline mode on a sample listing" src="inline.html"></iframe>
+  </section>
+  <section>
+    <h2>Talk to Grok only</h2>
+    <iframe title="Pop-up with only Talk to Grok" src="talk.html"></iframe>
+  </section>
+  <section>
+    <h2>Question box only</h2>
+    <iframe title="Inline question box without Talk to Grok" src="ask.html"></iframe>
   </section>
 </body>
 </html>

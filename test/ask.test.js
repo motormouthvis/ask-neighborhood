@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { acceptUsAddress } from "../netlify/functions/us-address.mjs";
 import { classifyUpstream, publicApiError, API_MESSAGES } from "../netlify/functions/upstream-error.mjs";
 import { buildGrokPrompt, grokHref, DN_MCP_URL, GROK_PROMPT_PREFIX } from "../embed/grok-prompt.js";
-import { resolveMode } from "../embed/mode.js";
+import { resolveMode, resolveShow } from "../embed/mode.js";
 
 process.env.ALLOWED_ORIGINS = "https://homes.example";
 process.env.DN_DATA_API_KEY = "";
@@ -43,6 +43,20 @@ test("mode: plain script is popup; inline via attribute or container", () => {
   assert.equal(resolveMode({ hasContainer: true, containerMode: "inline", scriptMode: "popup" }), "popup");
   assert.equal(resolveMode({ containerMode: "inline" }), "inline");
   assert.equal(resolveMode({ scriptMode: "sideways", hasContainer: false }), "popup");
+});
+
+test("data-show picks ask, talk, or both, and unknown values show both", () => {
+  assert.deepEqual(resolveShow({}), { ask: true, talk: true });
+  assert.deepEqual(resolveShow({ scriptShow: "ask" }), { ask: true, talk: false });
+  assert.deepEqual(resolveShow({ scriptShow: "TALK" }), { ask: false, talk: true });
+  assert.deepEqual(resolveShow({ scriptShow: "ask,talk" }), { ask: true, talk: true });
+  assert.deepEqual(resolveShow({ scriptShow: " talk , ask " }), { ask: true, talk: true });
+  assert.deepEqual(resolveShow({ scriptShow: "ask,voice" }), { ask: true, talk: true });
+  assert.deepEqual(resolveShow({ scriptShow: "" }), { ask: true, talk: true });
+  assert.deepEqual(resolveShow({ scriptShow: "nope" }), { ask: true, talk: true });
+  assert.deepEqual(resolveShow({ containerShow: "talk" }), { ask: false, talk: true });
+  assert.deepEqual(resolveShow({ scriptShow: "ask", containerShow: "talk" }), { ask: true, talk: false });
+  assert.deepEqual(resolveShow({ scriptShow: "sideways", containerShow: "talk" }), { ask: true, talk: true });
 });
 
 test("US addresses are accepted and everything else is refused before a data call", () => {
@@ -194,6 +208,9 @@ test("readme documents customer setup and both snippets", () => {
   assert.match(readme, /data-mode="inline"/);
   assert.match(readme, /<script src="https:\/\/YOUR-SITE\.example\/embed\/ask\.js" async><\/script>/);
   assert.match(readme, /data-dn-ask/);
+  assert.match(readme, /data-show="ask"/);
+  assert.match(readme, /data-show="talk"/);
+  assert.match(readme, /data-show="ask,talk"/);
   assert.match(readme, /https:\/\/data\.dreamneighborhood\.com\/mcp/);
   assert.equal(readme.includes("only answers for addresses in"), false);
 });
