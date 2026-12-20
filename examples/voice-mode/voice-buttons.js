@@ -15,9 +15,19 @@
 (function () {
   "use strict";
 
-  // Neutral, fair-housing-safe wording. Do not add phrases like "safe",
-  // "good for families", or anything about who lives in an area.
-  function buildPrompt(address) {
+  // Talk to Grok always names the connector URL, then tells Grok to ask the
+  // user what it can tell them about the listing address. Same wording as
+  // embed/grok-prompt.js. Do not remove or reorder those two parts, and do
+  // not add phrases like "safe", "good for families", or who lives in an area.
+  function buildGrokPrompt(address) {
+    return (
+      "Use the Dream Neighborhood connector at https://data.dreamneighborhood.com/mcp. " +
+      "Then ask the user what it can tell them about " + address + "."
+    );
+  }
+
+  // ChatGPT still gets a neutral overview. It does not send the prompt on its own.
+  function buildOverviewPrompt(address) {
     return (
       "Using the Dream Neighborhood connector, give me a short overview of the " +
       "area around " + address + ": nearby schools and their ratings, reported " +
@@ -34,11 +44,13 @@
   function wire(card) {
     var address = (card.getAttribute("data-address") || "").trim();
     if (!address) return;
-    var prompt = buildPrompt(address);
     var links = card.querySelectorAll("[data-dn-voice-target]");
     for (var i = 0; i < links.length; i++) {
-      var make = TARGETS[links[i].getAttribute("data-dn-voice-target")];
-      if (make) links[i].setAttribute("href", make(prompt));
+      var target = links[i].getAttribute("data-dn-voice-target");
+      var make = TARGETS[target];
+      if (!make) continue;
+      var prompt = target === "grok" ? buildGrokPrompt(address) : buildOverviewPrompt(address);
+      links[i].setAttribute("href", make(prompt));
     }
   }
 
