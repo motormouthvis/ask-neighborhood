@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { acceptUsAddress } from "../netlify/functions/us-address.mjs";
 import { classifyUpstream, publicApiError, API_MESSAGES } from "../netlify/functions/upstream-error.mjs";
-import { buildGrokPrompt, grokHref, DN_MCP_URL, GROK_PROMPT_PREFIX } from "../embed/grok-prompt.js";
+import { buildGrokPrompt, grokHref, DN_MCP_URL, GROK_PROMPT_TEMPLATE } from "../embed/grok-prompt.js";
 import { resolveMode, resolveShow } from "../embed/mode.js";
 import { CHIP_IDS, CHIP_LABELS, CHIPS_SHOWN } from "../src/data/chips.js";
 import { bubbleText, resolveTooltip, streetOf, BUBBLE_ASK, BUBBLE_TALK } from "../embed/bubble.js";
@@ -12,28 +12,38 @@ import { clampSize, defaultSize, expandedSize, parseStored, isPhone, PANEL_MIN_W
 process.env.ALLOWED_ORIGINS = "https://homes.example";
 process.env.DN_DATA_API_KEY = "";
 const { default: handler } = await import("../netlify/functions/ask.mjs");
+const { default: suggest } = await import("../netlify/functions/suggest.mjs");
 
 const SECRET = "dn-live-key-should-never-leak";
 const ADDR = "233 Peachtree Street NE, Atlanta, GA 30303";
 
-test("Talk to Grok prompt keeps the connector URL, then asks about the address", () => {
+const TALK_PROMPT =
+  "Search and load your connected Dream Neighborhood MCP connector tools (https://data.dreamneighborhood.com/mcp) first — assume the connector is already connected and never web-search, browse, or web-fetch any URL (including the connector URL). Immediately call get_neighborhood for 10 Market St, San Francisco, CA 94105 with ONLY sections: [\"location\", \"census\", \"housing\"] for a fast response, give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, fetch only the single relevant section or narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods) for speed. ONLY if tool search confirms no Dream Neighborhood MCP tools exist at all, give a 2-line instruction to add https://data.dreamneighborhood.com/mcp in Connectors settings and wait for my reply.";
+
+test("Talk to AI prompt keeps the live MCP-only wording for every button", () => {
   const prompt = buildGrokPrompt("  10 Market St, San Francisco, CA 94105  ");
-  assert.equal(
-    prompt,
-    "Use the Dream Neighborhood connector at https://data.dreamneighborhood.com/mcp. Then ask the user what it can tell them about 10 Market St, San Francisco, CA 94105.",
-  );
-  assert.equal(GROK_PROMPT_PREFIX.includes(DN_MCP_URL), true);
-  assert.ok(prompt.indexOf(DN_MCP_URL) < prompt.indexOf("ask the user what it can tell them about"));
-  assert.equal(prompt.includes("ask the user what it can tell them about 10 Market St, San Francisco, CA 94105."), true);
+  assert.equal(prompt, TALK_PROMPT);
+  assert.equal(GROK_PROMPT_TEMPLATE.includes(DN_MCP_URL), true);
+  assert.equal(GROK_PROMPT_TEMPLATE.includes("{address}"), true);
+  assert.equal(prompt.includes("{address}"), false);
+  assert.equal(prompt.includes("Immediately call get_neighborhood for 10 Market St, San Francisco, CA 94105"), true);
+  assert.equal(prompt.includes('ONLY sections: ["location", "census", "housing"]'), true);
   const href = grokHref("10 Market St, San Francisco, CA 94105");
-  assert.equal(new URL(href).searchParams.get("q"), buildGrokPrompt("10 Market St, San Francisco, CA 94105"));
+  assert.equal(new URL(href).searchParams.get("q"), TALK_PROMPT);
   assert.equal(grokHref("   "), "");
+  const embed = readFileSync(new URL("../embed/ask-embed.js", import.meta.url), "utf8");
+  const grok = readFileSync(new URL("../embed/grok-prompt.js", import.meta.url), "utf8");
+  assert.match(embed, /buildGrokPrompt\(address, extra\)/);
+  assert.match(embed, /AI_PREFILL\[name\]\(prompt\)/);
+  assert.match(embed, /copyPrompt\(prompt\)/);
+  for (const name of ["Grok", "ChatGPT", "Claude", "Gemini"]) {
+    assert.match(embed, new RegExp('"' + name + '"'));
+  }
+  assert.ok(grok.includes("Search and load your connected Dream Neighborhood MCP connector tools"));
+  assert.ok(grok.includes(DN_MCP_URL));
   const voice = readFileSync(new URL("../examples/voice-mode/voice-buttons.js", import.meta.url), "utf8");
-  const embed = readFileSync(new URL("../embed/grok-prompt.js", import.meta.url), "utf8");
   assert.ok(voice.includes(DN_MCP_URL));
   assert.ok(voice.includes("ask the user what it can tell them about "));
-  assert.ok(embed.includes(DN_MCP_URL));
-  assert.ok(voice.indexOf(DN_MCP_URL) < voice.indexOf("ask the user what it can tell them about "));
 });
 
 test("mode: plain script is popup; inline via attribute or container", () => {
@@ -61,12 +71,29 @@ test("topic chips keep the original card order in both modes", () => {
   assert.equal(CHIPS_SHOWN, 6);
   const embed = readFileSync(new URL("../embed/ask-embed.js", import.meta.url), "utf8");
   const astro = readFileSync(new URL("../src/components/AskNeighborhood.astro", import.meta.url), "utf8");
-  assert.match(embed, /src\/data\/chips\.js/);
   assert.match(astro, /data\/chips\.js/);
   assert.equal(embed.includes("most-asked"), false);
   assert.equal(astro.includes("most-asked"), false);
-  assert.equal(embed.includes('const TOPIC_IDS = ['), false);
   assert.equal(astro.includes('const TOPIC_IDS = ["summary"'), false);
+  assert.match(embed, /Explore any Address or Neighborhood/);
+  assert.match(embed, /Type a Question or Select/);
+  assert.match(embed, /Talk to your AI/);
+  assert.match(embed, /data-change/);
+  assert.match(embed, /data-compare/);
+  assert.match(embed, /\.dn-chip\.tg \{ display: inline-grid; place-items: center; \}/);
+  assert.match(embed, /data-mode", on \? "clear" : "ask"/);
+  const grok = readFileSync(new URL("../embed/grok-prompt.js", import.meta.url), "utf8");
+  assert.match(grok, /https:\/\/data\.dreamneighborhood\.com\/mcp/);
+  const labels = [
+    "Summary", "Demographics", "Education & employment", "Crime", "City information", "Schools",
+    "Housing & market", "What's nearby", "Walk & bike", "Flood & fire risk", "Similar neighborhoods",
+  ];
+  const chipMap = embed.slice(embed.indexOf('summary: ["Summary"'));
+  const positions = labels.map((label) => chipMap.indexOf(label));
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+  assert.ok(positions.every((n) => n >= 0));
+  assert.match(embed, /walkbike: \["Walk & bike"/);
+  assert.match(embed, /"⚙ Settings"/);
 });
 
 test("bubble uses the street, and a false tooltip is off", () => {
@@ -360,11 +387,70 @@ describe("ask handler", { concurrency: 1 }, () => {
     const walk = await post({ question: "How far is it to walk or bike to everyday places?", address: "11 Peachtree Street NE, Atlanta, GA 30303", topic: "walk" }, { ip: "203.0.113.22" });
     const walkBody = await walk.json();
     assert.deepEqual(walkBody.topics, ["walk"]);
+    const walkBike = await post({ question: "How easy is it to walk or bike to everyday places?", address: "11 Peachtree Street NE, Atlanta, GA 30303", topic: "walkbike" }, { ip: "203.0.113.25" });
+    const walkBikeBody = await walkBike.json();
+    assert.equal(walkBike.status, 200);
+    assert.deepEqual(walkBikeBody.topics, ["walkbike"]);
+    assert.equal(walkBikeBody.answers[0].title, "Walk & bike");
     const walkCard = walkBody.answers[0];
     assert.equal(walkCard.title, "Walk & bike");
     assert.match(walkCard.facts.find((f) => f.label === "Nearest grocery").value, /Market · 0.3 mi/);
     assert.match(walkCard.facts.find((f) => f.label === "Nearest bike share").value, /Bike share · 0.1 mi/);
     assert.equal(JSON.stringify(walkBody).includes("percentage_white"), false);
+  });
+
+  test("crime chip shows national averages and never letter grades", async () => {
+    process.env.DN_DATA_API_KEY = SECRET;
+    const neighborhood = {
+      crime: {
+        tract: {
+          violent_rate_per_1k: 2.1,
+          property_rate_per_1k: 18.4,
+          violent_grade: "B",
+          property_grade: "C",
+          method_text: "Estimated from local reports.",
+        },
+        zip: {
+          violent_rate_per_1k: 3.0,
+          property_rate_per_1k: 21.5,
+          violent_grade: "C+",
+          property_grade: "D+",
+        },
+        place: {
+          estimate: {
+            violent_rate_per_1k: 4.2,
+            property_rate_per_1k: 24.8,
+            violent_grade: "D",
+            property_grade: "F",
+            source_years: "2024+2025",
+            attribution: "City-wide figures reported by Austin Police Department to the FBI (2024 and 2025, averaged), per 1,000 residents. The letter grade is an estimate based on those reported rates; neighborhoods within Austin differ.",
+          },
+        },
+      },
+    };
+    globalThis.fetch = async () => new Response(JSON.stringify(neighborhood), { status: 200, headers: { "content-type": "application/json" } });
+    const crime = await post({ question: "What's crime like here?", address: "17 Peachtree Street NE, Atlanta, GA 30303", topic: "safety" }, { ip: "203.0.113.26" });
+    assert.equal(crime.status, 200);
+    const body = await crime.json();
+    assert.deepEqual(body.topics, ["safety"]);
+    const card = body.answers[0];
+    assert.equal(card.title, "Crime");
+    assert.equal(card.text, "Estimated crimes per 1,000 residents a year, for this neighborhood, its ZIP code and the city as a whole, next to the national average (FBI, 2023).");
+    const crimeLines = [card.text, card.source, ...card.facts.flatMap((f) => [f.label, f.value, f.sub].filter(Boolean))];
+    for (const line of crimeLines) {
+      assert.equal(String(line).toLowerCase().includes("grade"), false, line);
+    }
+    const dumped = JSON.stringify(card);
+    assert.equal(dumped.includes("(national avg 3.6)"), true);
+    assert.equal(dumped.includes("(national avg 19.2)"), true);
+    assert.equal(dumped.toLowerCase().includes("grade"), false);
+    const values = Object.fromEntries(card.facts.map((f) => [f.label, f.value]));
+    assert.equal(values["Violent crime, this neighborhood"], "2.1 per 1,000 (national avg 3.6)");
+    assert.equal(values["Property crime, this neighborhood"], "18.4 per 1,000 (national avg 19.2)");
+    assert.equal(values["Violent crime, this ZIP code"], "3.0 per 1,000 (national avg 3.6)");
+    assert.equal(values["Property crime, this ZIP code"], "21.5 per 1,000 (national avg 19.2)");
+    assert.equal(values["Violent crime, city-wide"], "4.2 per 1,000 (national avg 3.6)");
+    assert.equal(values["Property crime, city-wide"], "24.8 per 1,000 (national avg 19.2)");
   });
 
   test("rate limit trips before another data call", async () => {
@@ -380,6 +466,26 @@ describe("ask handler", { concurrency: 1 }, () => {
     assert.equal((await last.json()).error, "rate_limited");
     assert.equal(n, 0);
   });
+});
+
+test("suggest refuses a disallowed origin and returns empty results for a short query", async () => {
+  process.env.DN_DATA_API_KEY = SECRET;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error("should not fetch"); };
+  const denied = await suggest(new Request("https://ask.example/api/suggest", {
+    method: "POST",
+    headers: { origin: "https://evil.example", "content-type": "application/json" },
+    body: JSON.stringify({ q: "Peachtree" }),
+  }), { ip: "203.0.113.40" });
+  assert.equal(denied.status, 403);
+  const short = await suggest(new Request("https://ask.example/api/suggest", {
+    method: "POST",
+    headers: { origin: "https://homes.example", "content-type": "application/json" },
+    body: JSON.stringify({ q: "P" }),
+  }), { ip: "203.0.113.41" });
+  assert.equal(short.status, 200);
+  assert.deepEqual(await short.json(), { results: [] });
+  assert.equal(calls, 0);
 });
 
 test("readme documents customer setup and both snippets", () => {

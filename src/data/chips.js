@@ -1,8 +1,9 @@
-// Topic chips for the Ask card and the embed. MIT, like the rest of this repository.
+// Topic chips for the on-page Ask card. MIT, like the rest of this repository.
 //
-// Popup and inline both render this list, in this order, and it does not
-// change when a buyer asks about one topic more than another.
-// Summary is the first chip. The first six show; the rest sit behind "more".
+// The card renders this list, in this order, and it does not change when a
+// buyer asks about one topic more than another. Summary is the first chip.
+// The first six show; the rest sit behind "more". The embed uses the same
+// labels, with Walk & bike named walkbike to match the production widget.
 
 export const CHIPS_SHOWN = 6;
 

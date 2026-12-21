@@ -49,6 +49,9 @@
     } else if (mode === "limit") {
       document.getElementById("hostile").remove();
       addScript({ "data-mode": "inline", "data-address": detected });
+    } else if (mode === "chips" || mode === "talk-prompt") {
+      document.getElementById("hostile").remove();
+      addScript({ "data-mode": "inline", "data-address": detected });
     } else if (mode === "popup-explicit") {
       document.getElementById("hostile").remove();
       const d = document.createElement("div");
@@ -142,9 +145,50 @@
       if (corner && getComputedStyle(corner).display !== "none" && overlap(box, corner.getBoundingClientRect())) return "close covered by resize handle";
       return "";
     }
-    const CHIP_ORDER = "summary,demographics,people,safety,history,schools,market,amenities,walk,risk,similar";
-    const CHIP_LABELS = ["Summary", "Demographics", "Education & employment", "Crime", "City information", "Schools"];
+    const CHIP_ORDER = "summary,demographics,people,safety,history,schools,market,amenities,walkbike,risk,similar,settings";
+    const CHIP_LABELS = ["Summary", "Demographics", "Education & employment", "Crime", "City information", "Schools", "Housing & market", "What's nearby", "Walk & bike", "Flood & fire risk", "Similar neighborhoods", "⚙ Settings"];
     const FACT_LABELS = ["Neighborhood population", "Median age", "Under 18", "Speak English", "Born in USA", "Population density", "City or town population"];
+    function addrValue(root) {
+      const input = root.querySelector("[data-addr-input]");
+      return input ? String(input.value || "") : "";
+    }
+    const TALK_PROMPT_TEMPLATE = "Search and load your connected Dream Neighborhood MCP connector tools (https://data.dreamneighborhood.com/mcp) first — assume the connector is already connected and never web-search, browse, or web-fetch any URL (including the connector URL). Immediately call get_neighborhood for {address} with ONLY sections: [\"location\", \"census\", \"housing\"] for a fast response, give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, fetch only the single relevant section or narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods) for speed. ONLY if tool search confirms no Dream Neighborhood MCP tools exist at all, give a 2-line instruction to add https://data.dreamneighborhood.com/mcp in Connectors settings and wait for my reply.";
+    function expectedTalkPrompt(address) {
+      return TALK_PROMPT_TEMPLATE.split("{address}").join(address);
+    }
+    async function talkPrompt(root, name) {
+      let opened = "";
+      let copied = "";
+      const origOpen = window.open;
+      const origClip = navigator.clipboard && navigator.clipboard.writeText;
+      window.open = (url) => { opened = String(url || ""); return null; };
+      try {
+        if (!navigator.clipboard) navigator.clipboard = {};
+        navigator.clipboard.writeText = async (text) => { copied = String(text || ""); };
+      } catch (e) {}
+      const talkTab = root.querySelector('[data-tab="talk"]');
+      if (talkTab) talkTab.click();
+      const tile = root.querySelector('.dn-tile[data-ai="' + name + '"]');
+      if (tile) tile.click();
+      if (name === "Gemini") {
+        await waitFor(() => copied, 1500);
+      }
+      window.open = origOpen;
+      try { if (origClip) navigator.clipboard.writeText = origClip; } catch (e) {}
+      if (name === "Gemini") return copied;
+      try { return new URL(opened).searchParams.get("q") || ""; } catch (e) { return ""; }
+    }
+    function grokPrompt(root) {
+      return talkPrompt(root, "Grok");
+    }
+    async function grokError(root, expect) {
+      const q = await grokPrompt(root);
+      if (!q) return "grok prompt missing";
+      if (q !== expectedTalkPrompt(expect)) return "grok prompt mismatch: " + q.slice(0, 180);
+      if (!q.includes("https://data.dreamneighborhood.com/mcp")) return "grok missing connector";
+      if (!q.includes(expect)) return "prompt missing address";
+      return "";
+    }
     async function demographicsFactError(root) {
       const chip = await waitFor(() => root.querySelector("[data-topic='demographics']"), 3000);
       if (!chip) return "demographics chip missing";
@@ -162,19 +206,32 @@
       return "";
     }
     function chipLabelError(root) {
-      const labels = [...root.querySelectorAll("[data-chips] .cl")].map((n) => n.textContent.trim());
-      return labels.slice(0, CHIP_LABELS.length).join("|") === CHIP_LABELS.join("|") ? "" : "chip labels " + labels.join("|");
+      const labels = [...root.querySelectorAll("[data-chip]")].map((btn) => {
+        const lab = btn.querySelector(".cl");
+        return lab ? lab.textContent.replace(/\s+/g, " ").trim() : btn.textContent.trim();
+      });
+      return labels.join("|") === CHIP_LABELS.join("|") ? "" : "chip labels " + labels.join("|");
+    }
+    function uiError(root) {
+      const heading = root.querySelector(".dn-title");
+      if (!heading || heading.textContent !== "Explore any Address or Neighborhood") return "heading " + (heading && heading.textContent);
+      if (!root.querySelector("[data-change]")) return "Change missing";
+      if (!root.querySelector("[data-compare]")) return "Compare missing";
+      const tabs = [...root.querySelectorAll(".dn-tab")].map((t) => t.textContent);
+      if (tabs.join("|") !== "Type a Question or Select|Talk to your AI") return "tabs " + tabs.join("|");
+      const chipOrder = (root.querySelector("[data-chips]") || {}).getAttribute && root.querySelector("[data-chips]").getAttribute("data-order");
+      if (chipOrder !== CHIP_ORDER) return "chip order " + chipOrder;
+      return chipLabelError(root);
     }
 
     async function run() {
       const ok = await waitFor(() => {
         const h = hostEl();
-        return h && h.shadowRoot && h.shadowRoot.querySelector("[data-addr]");
+        return h && h.shadowRoot && h.shadowRoot.querySelector("[data-addr-input]");
       }, 4000);
       if (!ok) return fail("widget did not mount");
       const host = hostEl();
       const root = host.shadowRoot;
-      const addr = root.querySelector("[data-addr]");
 
       if (mode === "noaddress") {
         const shown = await waitFor(() => {
@@ -183,10 +240,9 @@
         }, 4000);
         if (!shown) return fail("launcher stayed hidden");
         root.querySelector("[data-launcher]").click();
-        const text = root.querySelector("[data-dialog]").textContent || "";
-        if (!/Enter the home/.test(text)) return fail("missing friendly prompt: " + text.slice(0, 180));
-        if (/data-address/.test(text)) return fail("developer error shown");
-        const input = root.querySelector("[data-input]");
+        const input = root.querySelector("[data-addr-input]");
+        if (!input || input.placeholder !== "Enter an address or neighborhood") return fail("missing friendly prompt: " + (input && input.placeholder));
+        if (/data-address/.test(root.querySelector("[data-dialog]").textContent || "")) return fail("developer error shown");
         if (input.disabled) return fail("address input disabled");
         return pass("friendly prompt");
       }
@@ -194,21 +250,15 @@
       if (mode === "inline" || mode === "override" || mode === "container" || mode === "limit") {
         if (root.querySelector("[data-launcher]")) return fail("inline rendered a launcher");
         if (mode === "container" && host.getAttribute("data-dn-ask") === null) return fail("container was not the host");
-        const ready = await waitFor(() => /Asking about/.test(addr.textContent || ""), 3000);
-        if (!ready) return fail("address not shown: " + addr.textContent);
+        const ready = await waitFor(() => addrValue(root), 3000);
+        if (!ready) return fail("address not shown: " + addrValue(root));
         const expect = mode === "override" ? "10 Market Street" : "233 Peachtree";
-        if (!(addr.textContent || "").includes(expect)) return fail("wrong address " + addr.textContent);
+        if (!addrValue(root).includes(expect)) return fail("wrong address " + addrValue(root));
         if (mode !== "limit") {
-          const chipOrder = (root.querySelector("[data-chips]") || {}).getAttribute && root.querySelector("[data-chips]").getAttribute("data-order");
-          if (chipOrder !== CHIP_ORDER) return fail("chip order " + chipOrder);
-          const labelErr = chipLabelError(root);
-          if (labelErr) return fail(labelErr);
-          const grok = root.querySelector("[data-grok]");
-          if (!grok || grok.hidden) return fail("grok hidden");
-          const q = new URL(grok.href).searchParams.get("q") || "";
-          if (!q.includes("https://data.dreamneighborhood.com/mcp")) return fail("grok missing connector");
-          if (q.indexOf("https://data.dreamneighborhood.com/mcp") > q.indexOf("ask the user what it can tell them about")) return fail("prompt order");
-          if (!q.includes(expect)) return fail("prompt missing address");
+          const err = uiError(root);
+          if (err) return fail(err);
+          const grokErr = await grokError(root, mode === "override" ? override : detected);
+          if (grokErr) return fail(grokErr);
           return pass(mode);
         }
         const input = root.querySelector("[data-input]");
@@ -219,30 +269,91 @@
         return pass("limit message");
       }
 
+      if (mode === "talk-prompt") {
+        const ready = await waitFor(() => addrValue(root) === detected && root.querySelector('.dn-tile[data-ai="Grok"]'), 3000);
+        if (!ready) return fail("talk tiles not ready");
+        for (const name of ["Grok", "ChatGPT", "Claude", "Gemini"]) {
+          const q = await talkPrompt(root, name);
+          if (q !== expectedTalkPrompt(detected)) return fail(name + " prompt " + q);
+        }
+        return pass("talk prompt");
+      }
+
+      if (mode === "chips") {
+        const ready = await waitFor(() => addrValue(root) && root.querySelector('[data-chip="schools"]'), 3000);
+        if (!ready) return fail("chips not ready");
+        const err = uiError(root);
+        if (err) return fail(err);
+        const schools = root.querySelector('[data-chip="schools"]');
+        schools.click();
+        const answered = await waitFor(() => {
+          const chip = root.querySelector('[data-chip="schools"]');
+          return chip && chip.getAttribute("data-mode") === "clear" && !chip.disabled && root.querySelector("[data-answers]") && !root.querySelector("[data-answers]").hidden;
+        }, 4000);
+        if (!answered) return fail("schools did not become Clear");
+        const active = root.querySelector('[data-chip="schools"]');
+        const neighbor = root.querySelector('[data-chip="market"]');
+        const width = active.getBoundingClientRect().width;
+        const neighborLeft = neighbor.getBoundingClientRect().left;
+        if (active.querySelector(".cx").textContent !== "Clear") return fail("Clear label missing");
+        if (getComputedStyle(active.querySelector(".cl")).visibility !== "hidden") return fail("schools label still visible");
+        if (getComputedStyle(active.querySelector(".cx")).visibility !== "visible") return fail("Clear not visible");
+        active.click();
+        const cleared = await waitFor(() => root.querySelector('[data-chip="schools"]').getAttribute("data-mode") === "ask" && root.querySelector("[data-answers]").hidden, 3000);
+        if (!cleared) return fail("Clear did not restore Schools");
+        const after = root.querySelector('[data-chip="schools"]');
+        if (Math.abs(after.getBoundingClientRect().width - width) > 0.5) return fail("chip width shifted");
+        if (Math.abs(root.querySelector('[data-chip="market"]').getBoundingClientRect().left - neighborLeft) > 0.5) return fail("neighbor shifted");
+        const q = root.querySelector("[data-input]");
+        q.value = "Is there a good coffee shop around here?";
+        root.querySelector("[data-form]").requestSubmit();
+        const typed = await waitFor(() => root.querySelector('[data-chip="summary"]').getAttribute("data-mode") === "clear" && !root.querySelector('[data-chip="summary"]').disabled, 4000);
+        if (!typed) return fail("typed question did not put Clear on Summary");
+        if (root.querySelector('[data-chip="schools"]').getAttribute("data-mode") !== "ask") return fail("typed question cleared the wrong chip");
+        root.querySelector('[data-chip="summary"]').click();
+        const typedCleared = await waitFor(() => root.querySelector("[data-answers]").hidden, 3000);
+        if (!typedCleared) return fail("Summary Clear did not clear the typed answer");
+        root.querySelector('[data-chip="schools"]').click();
+        await waitFor(() => !root.querySelector("[data-answers]").hidden && !root.querySelector('[data-chip="schools"]').disabled, 4000);
+        root.querySelector('[data-chip="settings"]').click();
+        const settingsOpen = await waitFor(() => root.querySelector("[data-settings]") && !root.querySelector("[data-settings]").hidden && root.querySelector('[data-chip="settings"]').getAttribute("data-mode") === "clear", 3000);
+        if (!settingsOpen) return fail("Settings did not become Clear");
+        if (root.querySelector('[data-chip="schools"]').getAttribute("data-mode") !== "ask") return fail("Settings left Schools in Clear");
+        root.querySelector('[data-chip="settings"]').click();
+        const settingsClosed = await waitFor(() => root.querySelector("[data-settings]").hidden && root.querySelector('[data-chip="settings"]').getAttribute("data-mode") === "ask", 3000);
+        if (!settingsClosed) return fail("Settings Clear did not close Settings");
+        if (root.querySelector('[data-chip="schools"]').getAttribute("data-mode") !== "clear") return fail("closing Settings did not restore Schools Clear");
+        root.querySelector("[data-compare]").click();
+        if (root.querySelector("[data-compare]").getAttribute("aria-pressed") !== "true") return fail("Compare did not open");
+        return pass("chips");
+      }
+
       if (mode === "show-ask" || mode === "show-unknown" || mode === "show-script-wins") {
-        const ready = await waitFor(() => /Asking about/.test(addr.textContent || ""), 3000);
-        if (!ready) return fail("address not shown: " + addr.textContent);
+        const ready = await waitFor(() => addrValue(root), 3000);
+        if (!ready) return fail("address not shown: " + addrValue(root));
         const form = root.querySelector("[data-form]");
-        const grok = root.querySelector("[data-grok]");
-        if (!form || form.hidden) return fail("question box hidden");
+        const talk = root.querySelector("[data-pane='talk']");
+        if (!form || form.closest("[hidden]")) return fail("question box hidden");
         if (mode === "show-ask" || mode === "show-script-wins") {
-          if (grok && !grok.hidden) return fail("talk button shown for ask-only");
+          if (talk && !talk.hidden) return fail("talk pane shown for ask-only");
+          if (root.querySelector("[data-tabs]")) return fail("tabs shown for ask-only");
           if (host.getAttribute("data-dn-show") !== "ask") return fail("show attr " + host.getAttribute("data-dn-show"));
           return pass(mode === "show-ask" ? "ask only" : "script show wins");
         }
-        if (!grok || grok.hidden) return fail("unknown value hid talk");
+        if (!talk) return fail("unknown value hid talk");
+        if (!root.querySelector("[data-tabs]")) return fail("unknown value hid tabs");
         if (host.getAttribute("data-dn-show") !== "ask,talk") return fail("unknown did not fall back");
         return pass("unknown shows both");
       }
 
       if (mode === "show-container") {
         if (root.querySelector("[data-launcher]")) return fail("container talk rendered a launcher");
-        const ready = await waitFor(() => /Talking about/.test(addr.textContent || ""), 3000);
-        if (!ready) return fail("container talk address: " + addr.textContent);
+        const ready = await waitFor(() => addrValue(root).includes("233 Peachtree"), 3000);
+        if (!ready) return fail("container talk address: " + addrValue(root));
         const form = root.querySelector("[data-form]");
-        const grok = root.querySelector("[data-grok]");
-        if (!form.hidden) return fail("container talk still shows the question box");
-        if (!grok || grok.hidden) return fail("container talk hid grok");
+        const talk = root.querySelector("[data-pane='talk']");
+        if (form && !form.closest("[hidden]")) return fail("container talk still shows the question box");
+        if (!talk || talk.hidden) return fail("container talk hid the talk pane");
         if (host.getAttribute("data-dn-show") !== "talk") return fail("container show " + host.getAttribute("data-dn-show"));
         return pass("container talk");
       }
@@ -257,17 +368,16 @@
         launcher.click();
         const dialog = root.querySelector("[data-dialog]");
         if (dialog.hidden) return fail("talk dialog did not open");
-        const ready = await waitFor(() => /Talking about/.test(addr.textContent || "") && addr.textContent.includes("233 Peachtree"), 3000);
-        if (!ready) return fail("talk address: " + addr.textContent);
+        const ready = await waitFor(() => addrValue(root).includes("233 Peachtree"), 3000);
+        if (!ready) return fail("talk address: " + addrValue(root));
         const form = root.querySelector("[data-form]");
-        const grok = root.querySelector("[data-grok]");
-        if (!form.hidden) return fail("question box shown in talk-only");
+        const talk = root.querySelector("[data-pane='talk']");
+        if (form && !form.closest("[hidden]")) return fail("question box shown in talk-only");
         if (root.querySelector("[data-chips]") && !root.querySelector("[data-chips]").hidden) return fail("chips shown in talk-only");
-        if (!grok || grok.hidden) return fail("grok hidden in talk-only");
-        const q = new URL(grok.href).searchParams.get("q") || "";
-        if (!q.includes("https://data.dreamneighborhood.com/mcp")) return fail("talk prompt missing connector");
-        if (!q.includes("233 Peachtree Street NE")) return fail("talk prompt missing address");
-        if (root.querySelector("#t").textContent !== "Talk about this home") return fail("talk title");
+        if (!talk || talk.hidden) return fail("talk pane hidden in talk-only");
+        const grokErr = await grokError(root, detected);
+        if (grokErr) return fail(grokErr);
+        if (root.querySelector("#t").textContent !== "Explore any Address or Neighborhood") return fail("talk title");
         return pass("talk only");
       }
 
@@ -276,13 +386,13 @@
         const shown = await waitFor(() => launcher && !launcher.hidden, 4000);
         if (!shown) return fail("talk launcher stayed hidden");
         launcher.click();
-        const text = root.querySelector("[data-dialog]").textContent || "";
-        if (!/Enter the home/.test(text)) return fail("missing type prompt: " + text.slice(0, 180));
-        if (/data-address/.test(text)) return fail("developer error shown");
-        const form = root.querySelector("[data-form]");
-        const grok = root.querySelector("[data-grok]");
-        if (!form || form.hidden) return fail("no way to type an address");
-        if (grok && !grok.hidden) return fail("grok shown before an address");
+        const input = root.querySelector("[data-addr-input]");
+        if (!input || input.placeholder !== "Enter an address or neighborhood") return fail("missing type prompt: " + (input && input.placeholder));
+        if (/data-address/.test(root.querySelector("[data-dialog]").textContent || "")) return fail("developer error shown");
+        if (input.disabled) return fail("no way to type an address");
+        await grokPrompt(root);
+        const note = root.querySelector("[data-talk-note]");
+        if (!note || note.hidden || !/Enter an address first/.test(note.textContent || "")) return fail("talk opened before an address");
         return pass("talk needs an address");
       }
 
@@ -387,8 +497,8 @@
       }
 
       if (mode === "demo-inline" || mode === "demo-popup") {
-        const ready = await waitFor(() => /Asking about/.test(addr.textContent || ""), 3000);
-        if (!ready) return fail("address not shown: " + addr.textContent);
+        const ready = await waitFor(() => addrValue(root), 3000);
+        if (!ready) return fail("address not shown: " + addrValue(root));
         if (mode === "demo-popup") {
           const launcher = root.querySelector("[data-launcher]");
           const shown = await waitFor(() => launcher && !launcher.hidden, 3000);
@@ -420,10 +530,8 @@
         if (longLabel.textContent !== "Ask about the neighborhood") return fail("desktop label " + longLabel.textContent);
       }
       if (launcher.getAttribute("aria-label") !== "Ask about the neighborhood") return fail("launcher aria");
-      const chipOrder = root.querySelector("[data-chips]").getAttribute("data-order");
-      if (chipOrder !== CHIP_ORDER) return fail("popup chip order " + chipOrder);
-      const labelErr = chipLabelError(root);
-      if (labelErr) return fail(labelErr);
+      const err = uiError(root);
+      if (err) return fail("popup " + err);
 
       launcher.click();
       const dialog = root.querySelector("[data-dialog]");
@@ -434,13 +542,11 @@
       if (box.width > window.innerWidth || box.height > window.innerHeight) return fail("dialog overflows " + box.width + "x" + box.height);
       if (box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1) return fail("dialog offscreen");
 
-      const grok = root.querySelector("[data-grok]");
-      if (!grok || grok.hidden) return fail("grok hidden in popup");
-      const q = new URL(grok.href).searchParams.get("q") || "";
-      if (!q.startsWith("Use the Dream Neighborhood connector at https://data.dreamneighborhood.com/mcp.")) return fail("prompt prefix");
-      if (!q.includes("ask the user what it can tell them about")) return fail("prompt phrase");
-      if (q.indexOf("https://data.dreamneighborhood.com/mcp") > q.indexOf("ask the user what it can tell them about")) return fail("prompt order");
-      if (!q.includes("233 Peachtree Street NE")) return fail("detected address missing in prompt: " + q);
+      const grokErr = await grokError(root, detected);
+      if (grokErr) return fail(grokErr);
+      const q = await grokPrompt(root);
+      if (q !== expectedTalkPrompt(detected)) return fail("prompt text " + q);
+      if (!q.includes("Immediately call get_neighborhood for " + detected)) return fail("prompt phrase");
 
       dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       if (!dialog.hidden) return fail("escape did not close");

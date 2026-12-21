@@ -267,7 +267,7 @@ const SUMMARY_Q = /\bsummar(y|ies|ize|ise)\b|\boverview\b|\bsnapshot\b|\bat a gl
 const HELP_Q = /^(hi|hello|hey|hiya|howdy|yo|sup|hola|good (morning|afternoon|evening)|thanks|thank you|thx|ok|okay|test|testing|help|hmm|hmmm|um|yes|no|cool|great|nice|bye|lol)( there| everyone| bot)?$|\bwhat can (you|i) (do|ask|help)\b|\bhow does this work\b|\bhelp me\b|\bwho are you\b|\bwhat are you\b|\bwhat is this\b(?! (area|place|neighbou?rhood|city|town|home|house|location|address|zip|street|block|community|part)\b)|\bhow do (i|you) use\b|\bwhat do you (do|cover|know about)\b|\bwhat topics\b|\bwhat questions\b|\bwhat (else )?can i ask\b/;
 
 // Briefings a chip may ask for by name (the embed's chips).
-const BRIEFINGS = ["summary", "demographics", "people", "safety", "history", "schools", "market", "amenities", "walk", "risk", "similar", "compare"];
+const BRIEFINGS = ["summary", "demographics", "people", "safety", "history", "schools", "market", "amenities", "walk", "walkbike", "risk", "similar", "compare"];
 
 // Work out what a typed question is asking. Returns
 //   { kind: "religious" | "fh" | "help" | "topics" | "none", topics, labels }
@@ -315,7 +315,20 @@ function analyze(raw) {
 const NA = "Not available";
 const has = (v) => v != null && v !== "" && !Number.isNaN(v);
 const val = (v, fmt) => (has(v) ? fmt(v) : NA);
-const per1k = (rate, g) => (has(rate) ? `${Number(rate).toFixed(1)} per 1,000${g ? ` · grade ${g}` : ""}` : NA);
+const VIOLENT_NATIONAL_AVG = "3.6";
+const PROPERTY_NATIONAL_AVG = "19.2";
+const CRIME_INTRO = "Estimated crimes per 1,000 residents a year, for this neighborhood, its ZIP code and the city as a whole, next to the national average (FBI, 2023).";
+const LETTER_GRADE_SENTENCE = /[^.]*\bletter grades?\b[^.]*\.\s*/gi;
+const per1k = (rate, nationalAvg) => (has(rate) ? `${Number(rate).toFixed(1)} per 1,000 (national avg ${nationalAvg})` : NA);
+const crimeSourceText = (...parts) => {
+  const cleaned = [];
+  for (const part of parts) {
+    if (!part) continue;
+    const text = String(part).replace(LETTER_GRADE_SENTENCE, "").replace(/\s+/g, " ").trim();
+    if (text) cleaned.push(text);
+  }
+  return cleaned.join(" ");
+};
 const cap = (s) => String(s || "").replace(/^\w/, (m) => m.toUpperCase());
 
 function nearestPublic(list, level) {
@@ -354,20 +367,20 @@ function schoolsAnswer(nb) {
 function safetyAnswer(nb) {
   const t = nb?.crime?.tract, z = nb?.crime?.zip, c = nb?.crime?.place?.estimate;
   const text = t
-    ? `Estimated crimes per 1,000 residents a year, for this neighborhood, its ZIP code and the city as a whole. Letter grades are estimates, not an official rating.`
+    ? CRIME_INTRO
     : "Dream Neighborhood Data doesn't have a neighborhood crime estimate for this address; city-wide figures are shown where available.";
   return {
     tool: "get_crime", title: "Crime",
     text,
     facts: [
-      { label: "Violent crime, this neighborhood", value: per1k(t?.violent_rate_per_1k, t?.violent_grade) },
-      { label: "Property crime, this neighborhood", value: per1k(t?.property_rate_per_1k, t?.property_grade) },
-      { label: "Violent crime, this ZIP code", value: per1k(z?.violent_rate_per_1k, z?.violent_grade) },
-      { label: "Property crime, this ZIP code", value: per1k(z?.property_rate_per_1k, z?.property_grade) },
-      { label: "Violent crime, city-wide", value: per1k(c?.violent_rate_per_1k, c?.violent_grade), sub: c?.source_years ? `Reported ${c.source_years}` : null },
-      { label: "Property crime, city-wide", value: per1k(c?.property_rate_per_1k, c?.property_grade), sub: c?.source_years ? `Reported ${c.source_years}` : null },
+      { label: "Violent crime, this neighborhood", value: per1k(t?.violent_rate_per_1k, VIOLENT_NATIONAL_AVG) },
+      { label: "Property crime, this neighborhood", value: per1k(t?.property_rate_per_1k, PROPERTY_NATIONAL_AVG) },
+      { label: "Violent crime, this ZIP code", value: per1k(z?.violent_rate_per_1k, VIOLENT_NATIONAL_AVG) },
+      { label: "Property crime, this ZIP code", value: per1k(z?.property_rate_per_1k, PROPERTY_NATIONAL_AVG) },
+      { label: "Violent crime, city-wide", value: per1k(c?.violent_rate_per_1k, VIOLENT_NATIONAL_AVG), sub: c?.source_years ? `Reported ${c.source_years}` : null },
+      { label: "Property crime, city-wide", value: per1k(c?.property_rate_per_1k, PROPERTY_NATIONAL_AVG), sub: c?.source_years ? `Reported ${c.source_years}` : null },
     ],
-    source: [t?.method_text, c?.attribution].filter(Boolean).join(" ") || "FBI Crime Data Explorer via Dream Neighborhood Data.",
+    source: crimeSourceText(t?.method_text, c?.attribution) || "FBI Crime Data Explorer via Dream Neighborhood Data.",
   };
 }
 
@@ -842,7 +855,8 @@ async function handle(req, context) {
         case "risk": return riskAnswer(nb, nq || q.toLowerCase());
         case "market": return marketAnswer(nb);
         case "amenities": return amenitiesAnswer(nb);
-        case "walk": return walkAnswer(nb);
+        case "walk":
+        case "walkbike": return walkAnswer(nb);
         case "demographics": return demographicsAnswer(nb, hist);
         case "people": return peopleAnswer(nb);
         case "history": return historyAnswer(hist);

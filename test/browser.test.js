@@ -15,6 +15,11 @@ const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
 function startServer() {
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
+    if (req.method === "POST" && url.pathname === "/api/suggest") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ results: [] }));
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/ask") {
       let raw = "";
       req.on("data", (c) => { raw += c; });
@@ -114,6 +119,8 @@ test("embed popup, inline, and limit message in a browser", { timeout: 120000 },
       ["/test/fixtures/harness.html?case=override", 1100, 800, "PASS override"],
       ["/test/fixtures/harness.html?case=noaddress", 1100, 800, "PASS friendly prompt"],
       ["/test/fixtures/harness.html?case=limit", 1100, 800, "PASS limit message"],
+      ["/test/fixtures/harness.html?case=chips", 1100, 800, "PASS chips"],
+      ["/test/fixtures/harness.html?case=talk-prompt", 1100, 800, "PASS talk prompt"],
       ["/test/fixtures/harness.html?case=popup-explicit", 1100, 800, "PASS script mode wins"],
       ["/test/fixtures/harness.html?case=show-ask", 1100, 800, "PASS ask only"],
       ["/test/fixtures/harness.html?case=show-talk", 1100, 800, "PASS talk only"],
