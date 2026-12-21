@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { acceptUsAddress } from "../netlify/functions/us-address.mjs";
 import { classifyUpstream, publicApiError, API_MESSAGES } from "../netlify/functions/upstream-error.mjs";
-import { buildGrokPrompt, grokHref, DN_MCP_URL, GROK_PROMPT_PREFIX } from "../embed/grok-prompt.js";
+import { buildGrokPrompt, grokHref, DN_MCP_URL, GROK_PROMPT_TEMPLATE } from "../embed/grok-prompt.js";
 import { resolveMode, resolveShow } from "../embed/mode.js";
 import { CHIP_IDS, CHIP_LABELS, CHIPS_SHOWN } from "../src/data/chips.js";
 import { bubbleText, resolveTooltip, streetOf, BUBBLE_ASK, BUBBLE_TALK } from "../embed/bubble.js";
@@ -18,16 +18,16 @@ const SECRET = "dn-live-key-should-never-leak";
 const ADDR = "233 Peachtree Street NE, Atlanta, GA 30303";
 
 const TALK_PROMPT =
-  "Use ONLY the connected Dream Neighborhood MCP connector (https://data.dreamneighborhood.com/mcp) for neighborhood data. Do NOT browse or search the web, do NOT look at or fetch other websites, and do NOT web-fetch the connector URL itself; invoke the connected MCP tools directly. If the Dream Neighborhood MCP connector (https://data.dreamneighborhood.com/mcp) is NOT connected yet, do NOT try to fetch the URL or hit 401/404 errors; instead give a short, clear set of instructions to connect it in this AI app's Connectors / Connect Apps settings using https://data.dreamneighborhood.com/mcp and ask the user to reply once connected. Then ask the user what it can tell them about 10 Market St, San Francisco, CA 94105.";
+  "Search and load your connected Dream Neighborhood MCP connector tools (https://data.dreamneighborhood.com/mcp) first — assume the connector is already connected and never web-search, browse, or web-fetch any URL (including the connector URL). Immediately call get_neighborhood for 10 Market St, San Francisco, CA 94105 with ONLY sections: [\"location\", \"census\", \"housing\"] for a fast response, give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, fetch only the single relevant section or narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods) for speed. ONLY if tool search confirms no Dream Neighborhood MCP tools exist at all, give a 2-line instruction to add https://data.dreamneighborhood.com/mcp in Connectors settings and wait for my reply.";
 
 test("Talk to AI prompt keeps the live MCP-only wording for every button", () => {
   const prompt = buildGrokPrompt("  10 Market St, San Francisco, CA 94105  ");
   assert.equal(prompt, TALK_PROMPT);
-  assert.equal(GROK_PROMPT_PREFIX.includes(DN_MCP_URL), true);
-  assert.ok(prompt.indexOf(DN_MCP_URL) < prompt.indexOf("ask the user what it can tell them about"));
-  assert.equal(prompt.includes("ask the user what it can tell them about 10 Market St, San Francisco, CA 94105."), true);
-  assert.equal(prompt.includes("Use ONLY the connected Dream Neighborhood MCP connector"), true);
-  assert.equal(prompt.includes("Do NOT browse or search the web"), true);
+  assert.equal(GROK_PROMPT_TEMPLATE.includes(DN_MCP_URL), true);
+  assert.equal(GROK_PROMPT_TEMPLATE.includes("{address}"), true);
+  assert.equal(prompt.includes("{address}"), false);
+  assert.equal(prompt.includes("Immediately call get_neighborhood for 10 Market St, San Francisco, CA 94105"), true);
+  assert.equal(prompt.includes('ONLY sections: ["location", "census", "housing"]'), true);
   const href = grokHref("10 Market St, San Francisco, CA 94105");
   assert.equal(new URL(href).searchParams.get("q"), TALK_PROMPT);
   assert.equal(grokHref("   "), "");
@@ -39,7 +39,7 @@ test("Talk to AI prompt keeps the live MCP-only wording for every button", () =>
   for (const name of ["Grok", "ChatGPT", "Claude", "Gemini"]) {
     assert.match(embed, new RegExp('"' + name + '"'));
   }
-  assert.ok(grok.includes("Use ONLY the connected Dream Neighborhood MCP connector"));
+  assert.ok(grok.includes("Search and load your connected Dream Neighborhood MCP connector tools"));
   assert.ok(grok.includes(DN_MCP_URL));
   const voice = readFileSync(new URL("../examples/voice-mode/voice-buttons.js", import.meta.url), "utf8");
   assert.ok(voice.includes(DN_MCP_URL));
