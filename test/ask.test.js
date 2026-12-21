@@ -399,6 +399,60 @@ describe("ask handler", { concurrency: 1 }, () => {
     assert.equal(JSON.stringify(walkBody).includes("percentage_white"), false);
   });
 
+  test("crime chip shows national averages and never letter grades", async () => {
+    process.env.DN_DATA_API_KEY = SECRET;
+    const neighborhood = {
+      crime: {
+        tract: {
+          violent_rate_per_1k: 2.1,
+          property_rate_per_1k: 18.4,
+          violent_grade: "B",
+          property_grade: "C",
+          method_text: "Estimated from local reports.",
+        },
+        zip: {
+          violent_rate_per_1k: 3.0,
+          property_rate_per_1k: 21.5,
+          violent_grade: "C+",
+          property_grade: "D+",
+        },
+        place: {
+          estimate: {
+            violent_rate_per_1k: 4.2,
+            property_rate_per_1k: 24.8,
+            violent_grade: "D",
+            property_grade: "F",
+            source_years: "2024+2025",
+            attribution: "City-wide figures reported by Austin Police Department to the FBI (2024 and 2025, averaged), per 1,000 residents. The letter grade is an estimate based on those reported rates; neighborhoods within Austin differ.",
+          },
+        },
+      },
+    };
+    globalThis.fetch = async () => new Response(JSON.stringify(neighborhood), { status: 200, headers: { "content-type": "application/json" } });
+    const crime = await post({ question: "What's crime like here?", address: "17 Peachtree Street NE, Atlanta, GA 30303", topic: "safety" }, { ip: "203.0.113.26" });
+    assert.equal(crime.status, 200);
+    const body = await crime.json();
+    assert.deepEqual(body.topics, ["safety"]);
+    const card = body.answers[0];
+    assert.equal(card.title, "Crime");
+    assert.equal(card.text, "Estimated crimes per 1,000 residents a year, for this neighborhood, its ZIP code and the city as a whole, next to the national average (FBI, 2023).");
+    const crimeLines = [card.text, card.source, ...card.facts.flatMap((f) => [f.label, f.value, f.sub].filter(Boolean))];
+    for (const line of crimeLines) {
+      assert.equal(String(line).toLowerCase().includes("grade"), false, line);
+    }
+    const dumped = JSON.stringify(card);
+    assert.equal(dumped.includes("(national avg 3.6)"), true);
+    assert.equal(dumped.includes("(national avg 19.2)"), true);
+    assert.equal(dumped.toLowerCase().includes("grade"), false);
+    const values = Object.fromEntries(card.facts.map((f) => [f.label, f.value]));
+    assert.equal(values["Violent crime, this neighborhood"], "2.1 per 1,000 (national avg 3.6)");
+    assert.equal(values["Property crime, this neighborhood"], "18.4 per 1,000 (national avg 19.2)");
+    assert.equal(values["Violent crime, this ZIP code"], "3.0 per 1,000 (national avg 3.6)");
+    assert.equal(values["Property crime, this ZIP code"], "21.5 per 1,000 (national avg 19.2)");
+    assert.equal(values["Violent crime, city-wide"], "4.2 per 1,000 (national avg 3.6)");
+    assert.equal(values["Property crime, city-wide"], "24.8 per 1,000 (national avg 19.2)");
+  });
+
   test("rate limit trips before another data call", async () => {
     process.env.DN_DATA_API_KEY = "";
     let n = 0;

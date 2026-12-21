@@ -315,7 +315,20 @@ function analyze(raw) {
 const NA = "Not available";
 const has = (v) => v != null && v !== "" && !Number.isNaN(v);
 const val = (v, fmt) => (has(v) ? fmt(v) : NA);
-const per1k = (rate, g) => (has(rate) ? `${Number(rate).toFixed(1)} per 1,000${g ? ` · grade ${g}` : ""}` : NA);
+const VIOLENT_NATIONAL_AVG = "3.6";
+const PROPERTY_NATIONAL_AVG = "19.2";
+const CRIME_INTRO = "Estimated crimes per 1,000 residents a year, for this neighborhood, its ZIP code and the city as a whole, next to the national average (FBI, 2023).";
+const LETTER_GRADE_SENTENCE = /[^.]*\bletter grades?\b[^.]*\.\s*/gi;
+const per1k = (rate, nationalAvg) => (has(rate) ? `${Number(rate).toFixed(1)} per 1,000 (national avg ${nationalAvg})` : NA);
+const crimeSourceText = (...parts) => {
+  const cleaned = [];
+  for (const part of parts) {
+    if (!part) continue;
+    const text = String(part).replace(LETTER_GRADE_SENTENCE, "").replace(/\s+/g, " ").trim();
+    if (text) cleaned.push(text);
+  }
+  return cleaned.join(" ");
+};
 const cap = (s) => String(s || "").replace(/^\w/, (m) => m.toUpperCase());
 
 function nearestPublic(list, level) {
@@ -354,20 +367,20 @@ function schoolsAnswer(nb) {
 function safetyAnswer(nb) {
   const t = nb?.crime?.tract, z = nb?.crime?.zip, c = nb?.crime?.place?.estimate;
   const text = t
-    ? `Estimated crimes per 1,000 residents a year, for this neighborhood, its ZIP code and the city as a whole. Letter grades are estimates, not an official rating.`
+    ? CRIME_INTRO
     : "Dream Neighborhood Data doesn't have a neighborhood crime estimate for this address; city-wide figures are shown where available.";
   return {
     tool: "get_crime", title: "Crime",
     text,
     facts: [
-      { label: "Violent crime, this neighborhood", value: per1k(t?.violent_rate_per_1k, t?.violent_grade) },
-      { label: "Property crime, this neighborhood", value: per1k(t?.property_rate_per_1k, t?.property_grade) },
-      { label: "Violent crime, this ZIP code", value: per1k(z?.violent_rate_per_1k, z?.violent_grade) },
-      { label: "Property crime, this ZIP code", value: per1k(z?.property_rate_per_1k, z?.property_grade) },
-      { label: "Violent crime, city-wide", value: per1k(c?.violent_rate_per_1k, c?.violent_grade), sub: c?.source_years ? `Reported ${c.source_years}` : null },
-      { label: "Property crime, city-wide", value: per1k(c?.property_rate_per_1k, c?.property_grade), sub: c?.source_years ? `Reported ${c.source_years}` : null },
+      { label: "Violent crime, this neighborhood", value: per1k(t?.violent_rate_per_1k, VIOLENT_NATIONAL_AVG) },
+      { label: "Property crime, this neighborhood", value: per1k(t?.property_rate_per_1k, PROPERTY_NATIONAL_AVG) },
+      { label: "Violent crime, this ZIP code", value: per1k(z?.violent_rate_per_1k, VIOLENT_NATIONAL_AVG) },
+      { label: "Property crime, this ZIP code", value: per1k(z?.property_rate_per_1k, PROPERTY_NATIONAL_AVG) },
+      { label: "Violent crime, city-wide", value: per1k(c?.violent_rate_per_1k, VIOLENT_NATIONAL_AVG), sub: c?.source_years ? `Reported ${c.source_years}` : null },
+      { label: "Property crime, city-wide", value: per1k(c?.property_rate_per_1k, PROPERTY_NATIONAL_AVG), sub: c?.source_years ? `Reported ${c.source_years}` : null },
     ],
-    source: [t?.method_text, c?.attribution].filter(Boolean).join(" ") || "FBI Crime Data Explorer via Dream Neighborhood Data.",
+    source: crimeSourceText(t?.method_text, c?.attribution) || "FBI Crime Data Explorer via Dream Neighborhood Data.",
   };
 }
 

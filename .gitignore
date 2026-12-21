@@ -5,7 +5,6 @@ dist/
 .env
 .env.*
 !.env.example
-# Built embed bundle and the downloaded address detector (fetched at build time)
+# Built embed bundle
 public/embed/ask.js
-vendor/
 .DS_Store

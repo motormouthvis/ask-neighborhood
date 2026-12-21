@@ -130,7 +130,7 @@ Spaces around the comma are fine, and `talk,ask` is the same as `ask,talk`. A na
 
 ### Address, Talk to your AI, and other options
 
-The embed reads the listing address from the host page with Dream Neighborhood's address detector (v7). **That detector is not part of this repository and is not covered by its license.** `npm run build` downloads it from its public publication (`https://app.dreamneighborhood.com/explorer/address-detector/`) into `vendor/` (git-ignored) and checks pinned SHA-256 digests. `data-address` is an optional override. If nothing is found, the pop-up still opens and asks the buyer to type an address. It does not show a broken box.
+The embed reads the listing address from the host page with Dream Neighborhood's address detector (v7). **That detector is vendored in `vendor/address-detector/` and is not covered by this repository's MIT license.** `npm run build` bundles those files into `public/embed/ask.js` and checks pinned SHA-256 digests. `data-address` is an optional override. If nothing is found, the pop-up still opens and asks the buyer to type an address. It does not show a broken box.
 
 The chips are Summary, Demographics, Education & employment, Crime, City information, Schools, Housing & market, What's nearby, Walk & bike, Flood & fire risk, and Similar neighborhoods, then Settings. Clicking a chip or Settings swaps that chip's label in place to **Clear**. Clicking Clear clears the answer or closes Settings and restores the label. A typed question puts Clear in the Summary slot.
 
@@ -206,4 +206,4 @@ Sources: [OpenAI: Connecting custom MCP servers](https://help.openai.com/en/arti
 
 ## License
 
-MIT. See [LICENSE](LICENSE). "Dream Neighborhood" is a trademark of MotorMouth Corp.
+MIT. See [LICENSE](LICENSE). "Dream Neighborhood" is a trademark of MotorMouth Corp. The vendored address detector in `vendor/address-detector/` is Dream Neighborhood code and is not covered by the MIT license.
