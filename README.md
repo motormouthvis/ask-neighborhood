@@ -134,7 +134,7 @@ The embed reads the listing address from the host page with Dream Neighborhood's
 
 The chips are Summary, Demographics, Education & employment, Crime, City information, Schools, Housing & market, What's nearby, Walk & bike, Flood & fire risk, and Similar neighborhoods, then Settings. Clicking a chip or Settings swaps that chip's label in place to **Clear**. Clicking Clear clears the answer or closes Settings and restores the label. A typed question puts Clear in the Summary slot.
 
-**Talk to your AI** opens Grok, ChatGPT, Claude, or Gemini. The Grok prompt always includes the connector URL `https://data.dreamneighborhood.com/mcp`, then tells Grok to ask the user what it can tell them about the listing's address. The buyer's own Grok account needs that connector. An address is required first. See [Voice mode via LLM app](#voice-mode-via-llm-app) for what that link does and does not do.
+**Talk to your AI** opens Grok, ChatGPT, Claude, or Gemini. All four buttons send the same prompt: use ONLY the connected Dream Neighborhood MCP connector (`https://data.dreamneighborhood.com/mcp`) for neighborhood data, do not browse or search the web, and if the connector is not connected yet, give short instructions to connect it and ask the user to reply once connected. Then it asks the user what it can tell them about the listing's address. The buyer's own AI account needs that connector. An address is required first. See [Voice mode via LLM app](#voice-mode-via-llm-app) for what that link does and does not do.
 
 Other options on the script tag or the container (all default on; `"false"`, `"0"`, `"no"` or `"off"` turn one off):
 
@@ -189,7 +189,7 @@ Copy the `<section data-dn-voice ...>` block from `examples/voice-mode/index.htm
 <script src="/path/to/voice-buttons.js" defer><\/script>
 ```
 
-The script swaps each button's link for a question about that address. **Talk to Grok** always includes the connector URL `https://data.dreamneighborhood.com/mcp`, then tells Grok to ask the user what it can tell them about the listing's address. The ChatGPT button still fills in a short neutral overview (schools, crime statistics, flood and fire risk, commute, prices). Don't steer with words like "safe" or "good for families", or ask about who lives in an area. The same Grok prompt is what the embed's Grok tile sends.
+The script swaps each button's link for a question about that address. **Talk to Grok** always includes the connector URL `https://data.dreamneighborhood.com/mcp`, then tells Grok to ask the user what it can tell them about the listing's address. The ChatGPT button still fills in a short neutral overview (schools, crime statistics, flood and fire risk, commute, prices). Don't steer with words like "safe" or "good for families", or ask about who lives in an area. The embed's four Talk to your AI buttons send the MCP-only prompt described above.
 
 **Attribution:** the code is plain MIT. Separately, under the Dream Neighborhood API agreement, the "Powered by Dream Neighborhood™" line must stay visible wherever the data is used, so keep it with the buttons.
 

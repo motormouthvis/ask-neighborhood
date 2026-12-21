@@ -17,24 +17,33 @@ const { default: suggest } = await import("../netlify/functions/suggest.mjs");
 const SECRET = "dn-live-key-should-never-leak";
 const ADDR = "233 Peachtree Street NE, Atlanta, GA 30303";
 
-test("Talk to Grok prompt keeps the connector URL, then asks about the address", () => {
+const TALK_PROMPT =
+  "Use ONLY the connected Dream Neighborhood MCP connector (https://data.dreamneighborhood.com/mcp) for neighborhood data. Do NOT browse or search the web, do NOT look at or fetch other websites, and do NOT web-fetch the connector URL itself; invoke the connected MCP tools directly. If the Dream Neighborhood MCP connector (https://data.dreamneighborhood.com/mcp) is NOT connected yet, do NOT try to fetch the URL or hit 401/404 errors; instead give a short, clear set of instructions to connect it in this AI app's Connectors / Connect Apps settings using https://data.dreamneighborhood.com/mcp and ask the user to reply once connected. Then ask the user what it can tell them about 10 Market St, San Francisco, CA 94105.";
+
+test("Talk to AI prompt keeps the live MCP-only wording for every button", () => {
   const prompt = buildGrokPrompt("  10 Market St, San Francisco, CA 94105  ");
-  assert.equal(
-    prompt,
-    "Use the Dream Neighborhood connector at https://data.dreamneighborhood.com/mcp. Then ask the user what it can tell them about 10 Market St, San Francisco, CA 94105.",
-  );
+  assert.equal(prompt, TALK_PROMPT);
   assert.equal(GROK_PROMPT_PREFIX.includes(DN_MCP_URL), true);
   assert.ok(prompt.indexOf(DN_MCP_URL) < prompt.indexOf("ask the user what it can tell them about"));
   assert.equal(prompt.includes("ask the user what it can tell them about 10 Market St, San Francisco, CA 94105."), true);
+  assert.equal(prompt.includes("Use ONLY the connected Dream Neighborhood MCP connector"), true);
+  assert.equal(prompt.includes("Do NOT browse or search the web"), true);
   const href = grokHref("10 Market St, San Francisco, CA 94105");
-  assert.equal(new URL(href).searchParams.get("q"), buildGrokPrompt("10 Market St, San Francisco, CA 94105"));
+  assert.equal(new URL(href).searchParams.get("q"), TALK_PROMPT);
   assert.equal(grokHref("   "), "");
+  const embed = readFileSync(new URL("../embed/ask-embed.js", import.meta.url), "utf8");
+  const grok = readFileSync(new URL("../embed/grok-prompt.js", import.meta.url), "utf8");
+  assert.match(embed, /buildGrokPrompt\(address, extra\)/);
+  assert.match(embed, /AI_PREFILL\[name\]\(prompt\)/);
+  assert.match(embed, /copyPrompt\(prompt\)/);
+  for (const name of ["Grok", "ChatGPT", "Claude", "Gemini"]) {
+    assert.match(embed, new RegExp('"' + name + '"'));
+  }
+  assert.ok(grok.includes("Use ONLY the connected Dream Neighborhood MCP connector"));
+  assert.ok(grok.includes(DN_MCP_URL));
   const voice = readFileSync(new URL("../examples/voice-mode/voice-buttons.js", import.meta.url), "utf8");
-  const embed = readFileSync(new URL("../embed/grok-prompt.js", import.meta.url), "utf8");
   assert.ok(voice.includes(DN_MCP_URL));
   assert.ok(voice.includes("ask the user what it can tell them about "));
-  assert.ok(embed.includes(DN_MCP_URL));
-  assert.ok(voice.indexOf(DN_MCP_URL) < voice.indexOf("ask the user what it can tell them about "));
 });
 
 test("mode: plain script is popup; inline via attribute or container", () => {

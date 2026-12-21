@@ -49,7 +49,7 @@
     } else if (mode === "limit") {
       document.getElementById("hostile").remove();
       addScript({ "data-mode": "inline", "data-address": detected });
-    } else if (mode === "chips") {
+    } else if (mode === "chips" || mode === "talk-prompt") {
       document.getElementById("hostile").remove();
       addScript({ "data-mode": "inline", "data-address": detected });
     } else if (mode === "popup-explicit") {
@@ -152,20 +152,39 @@
       const input = root.querySelector("[data-addr-input]");
       return input ? String(input.value || "") : "";
     }
-    function grokPrompt(root) {
+    const TALK_PROMPT_PREFIX = "Use ONLY the connected Dream Neighborhood MCP connector (https://data.dreamneighborhood.com/mcp) for neighborhood data. Do NOT browse or search the web, do NOT look at or fetch other websites, and do NOT web-fetch the connector URL itself; invoke the connected MCP tools directly. If the Dream Neighborhood MCP connector (https://data.dreamneighborhood.com/mcp) is NOT connected yet, do NOT try to fetch the URL or hit 401/404 errors; instead give a short, clear set of instructions to connect it in this AI app's Connectors / Connect Apps settings using https://data.dreamneighborhood.com/mcp and ask the user to reply once connected. Then ask the user what it can tell them about ";
+    function expectedTalkPrompt(address) {
+      return TALK_PROMPT_PREFIX + address + ".";
+    }
+    async function talkPrompt(root, name) {
       let opened = "";
-      const orig = window.open;
+      let copied = "";
+      const origOpen = window.open;
+      const origClip = navigator.clipboard && navigator.clipboard.writeText;
       window.open = (url) => { opened = String(url || ""); return null; };
+      try {
+        if (!navigator.clipboard) navigator.clipboard = {};
+        navigator.clipboard.writeText = async (text) => { copied = String(text || ""); };
+      } catch (e) {}
       const talkTab = root.querySelector('[data-tab="talk"]');
       if (talkTab) talkTab.click();
-      const tile = root.querySelector('.dn-tile[data-ai="Grok"]');
+      const tile = root.querySelector('.dn-tile[data-ai="' + name + '"]');
       if (tile) tile.click();
-      window.open = orig;
+      if (name === "Gemini") {
+        await waitFor(() => copied, 1500);
+      }
+      window.open = origOpen;
+      try { if (origClip) navigator.clipboard.writeText = origClip; } catch (e) {}
+      if (name === "Gemini") return copied;
       try { return new URL(opened).searchParams.get("q") || ""; } catch (e) { return ""; }
     }
-    function grokError(root, expect) {
-      const q = grokPrompt(root);
+    function grokPrompt(root) {
+      return talkPrompt(root, "Grok");
+    }
+    async function grokError(root, expect) {
+      const q = await grokPrompt(root);
       if (!q) return "grok prompt missing";
+      if (q !== expectedTalkPrompt(expect) && !q.startsWith(TALK_PROMPT_PREFIX)) return "grok prompt mismatch: " + q.slice(0, 180);
       if (!q.includes("https://data.dreamneighborhood.com/mcp")) return "grok missing connector";
       if (q.indexOf("https://data.dreamneighborhood.com/mcp") > q.indexOf("ask the user what it can tell them about")) return "prompt order";
       if (!q.includes(expect)) return "prompt missing address";
@@ -239,7 +258,7 @@
         if (mode !== "limit") {
           const err = uiError(root);
           if (err) return fail(err);
-          const grokErr = grokError(root, expect);
+          const grokErr = await grokError(root, mode === "override" ? override : detected);
           if (grokErr) return fail(grokErr);
           return pass(mode);
         }
@@ -249,6 +268,16 @@
         const answered = await waitFor(() => /Monthly limit reached|limit for the month/.test(root.textContent || ""), 3000);
         if (!answered) return fail("limit message missing: " + (root.textContent || "").slice(0, 240));
         return pass("limit message");
+      }
+
+      if (mode === "talk-prompt") {
+        const ready = await waitFor(() => addrValue(root) === detected && root.querySelector('.dn-tile[data-ai="Grok"]'), 3000);
+        if (!ready) return fail("talk tiles not ready");
+        for (const name of ["Grok", "ChatGPT", "Claude", "Gemini"]) {
+          const q = await talkPrompt(root, name);
+          if (q !== expectedTalkPrompt(detected)) return fail(name + " prompt " + q);
+        }
+        return pass("talk prompt");
       }
 
       if (mode === "chips") {
@@ -347,7 +376,7 @@
         if (form && !form.closest("[hidden]")) return fail("question box shown in talk-only");
         if (root.querySelector("[data-chips]") && !root.querySelector("[data-chips]").hidden) return fail("chips shown in talk-only");
         if (!talk || talk.hidden) return fail("talk pane hidden in talk-only");
-        const grokErr = grokError(root, "233 Peachtree Street NE");
+        const grokErr = await grokError(root, detected);
         if (grokErr) return fail(grokErr);
         if (root.querySelector("#t").textContent !== "Explore any Address or Neighborhood") return fail("talk title");
         return pass("talk only");
@@ -362,7 +391,7 @@
         if (!input || input.placeholder !== "Enter an address or neighborhood") return fail("missing type prompt: " + (input && input.placeholder));
         if (/data-address/.test(root.querySelector("[data-dialog]").textContent || "")) return fail("developer error shown");
         if (input.disabled) return fail("no way to type an address");
-        grokPrompt(root);
+        await grokPrompt(root);
         const note = root.querySelector("[data-talk-note]");
         if (!note || note.hidden || !/Enter an address first/.test(note.textContent || "")) return fail("talk opened before an address");
         return pass("talk needs an address");
@@ -514,10 +543,10 @@
       if (box.width > window.innerWidth || box.height > window.innerHeight) return fail("dialog overflows " + box.width + "x" + box.height);
       if (box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1) return fail("dialog offscreen");
 
-      const grokErr = grokError(root, "233 Peachtree Street NE");
+      const grokErr = await grokError(root, detected);
       if (grokErr) return fail(grokErr);
-      const q = grokPrompt(root);
-      if (!q.startsWith("Use the Dream Neighborhood connector at https://data.dreamneighborhood.com/mcp.")) return fail("prompt prefix");
+      const q = await grokPrompt(root);
+      if (q !== expectedTalkPrompt(detected)) return fail("prompt text " + q);
       if (!q.includes("ask the user what it can tell them about")) return fail("prompt phrase");
 
       dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
