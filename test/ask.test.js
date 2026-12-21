@@ -18,7 +18,7 @@ const SECRET = "dn-live-key-should-never-leak";
 const ADDR = "233 Peachtree Street NE, Atlanta, GA 30303";
 
 const TALK_PROMPT =
-  "Search and load your connected Dream Neighborhood MCP connector tools (https://data.dreamneighborhood.com/mcp) first — assume the connector is already connected and never web-search, browse, or web-fetch any URL (including the connector URL). Immediately call get_neighborhood for 10 Market St, San Francisco, CA 94105 with ONLY sections: [\"location\", \"census\", \"housing\"] for a fast response, give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, fetch only the single relevant section or narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods) for speed. ONLY if tool search confirms no Dream Neighborhood MCP tools exist at all, give a 2-line instruction to add https://data.dreamneighborhood.com/mcp in Connectors settings and wait for my reply.";
+  "Use the connected Dream Neighborhood MCP connector (https://data.dreamneighborhood.com/mcp) directly — do NOT web-search, browse, or web-fetch any URL (including the connector URL). Call get_neighborhood for 10 Market St, San Francisco, CA 94105 with sections: [\"location\", \"census\", \"housing\"], give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, call only the relevant narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods).";
 
 test("Talk to AI prompt keeps the live MCP-only wording for every button", () => {
   const prompt = buildGrokPrompt("  10 Market St, San Francisco, CA 94105  ");
@@ -26,8 +26,8 @@ test("Talk to AI prompt keeps the live MCP-only wording for every button", () =>
   assert.equal(GROK_PROMPT_TEMPLATE.includes(DN_MCP_URL), true);
   assert.equal(GROK_PROMPT_TEMPLATE.includes("{address}"), true);
   assert.equal(prompt.includes("{address}"), false);
-  assert.equal(prompt.includes("Immediately call get_neighborhood for 10 Market St, San Francisco, CA 94105"), true);
-  assert.equal(prompt.includes('ONLY sections: ["location", "census", "housing"]'), true);
+  assert.equal(prompt.includes("Call get_neighborhood for 10 Market St, San Francisco, CA 94105"), true);
+  assert.equal(prompt.includes('sections: ["location", "census", "housing"]'), true);
   const href = grokHref("10 Market St, San Francisco, CA 94105");
   assert.equal(new URL(href).searchParams.get("q"), TALK_PROMPT);
   assert.equal(grokHref("   "), "");
@@ -39,7 +39,7 @@ test("Talk to AI prompt keeps the live MCP-only wording for every button", () =>
   for (const name of ["Grok", "ChatGPT", "Claude", "Gemini"]) {
     assert.match(embed, new RegExp('"' + name + '"'));
   }
-  assert.ok(grok.includes("Search and load your connected Dream Neighborhood MCP connector tools"));
+  assert.ok(grok.includes("Use the connected Dream Neighborhood MCP connector"));
   assert.ok(grok.includes(DN_MCP_URL));
   const voice = readFileSync(new URL("../examples/voice-mode/voice-buttons.js", import.meta.url), "utf8");
   assert.ok(voice.includes(DN_MCP_URL));

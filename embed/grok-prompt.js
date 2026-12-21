@@ -1,7 +1,7 @@
 // Talk to AI prompt. MIT, like the rest of this repository.
 //
 // The prompt tells every Talk to AI button (Grok, ChatGPT, Claude, Gemini) to
-// search and load the connected Dream Neighborhood MCP tools first, then call
+// use the connected Dream Neighborhood MCP connector directly, then call
 // get_neighborhood for the listing address. Keep that wording. Do not add
 // steering ("safe", "good for families") or anything about who lives in an area.
 
@@ -9,7 +9,7 @@ export const DN_MCP_URL = "https://data.dreamneighborhood.com/mcp";
 
 // Frozen prompt. Tests lock this string. {address} is replaced with the active address.
 export const GROK_PROMPT_TEMPLATE =
-  "Search and load your connected Dream Neighborhood MCP connector tools (" + DN_MCP_URL + ") first — assume the connector is already connected and never web-search, browse, or web-fetch any URL (including the connector URL). Immediately call get_neighborhood for {address} with ONLY sections: [\"location\", \"census\", \"housing\"] for a fast response, give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, fetch only the single relevant section or narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods) for speed. ONLY if tool search confirms no Dream Neighborhood MCP tools exist at all, give a 2-line instruction to add " + DN_MCP_URL + " in Connectors settings and wait for my reply.";
+  "Use the connected Dream Neighborhood MCP connector (" + DN_MCP_URL + ") directly — do NOT web-search, browse, or web-fetch any URL (including the connector URL). Call get_neighborhood for {address} with sections: [\"location\", \"census\", \"housing\"], give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, call only the relevant narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods).";
 
 // Kept so existing imports still resolve. The live prompt interpolates {address}.
 export const GROK_PROMPT_PREFIX = GROK_PROMPT_TEMPLATE;

@@ -152,7 +152,7 @@
       const input = root.querySelector("[data-addr-input]");
       return input ? String(input.value || "") : "";
     }
-    const TALK_PROMPT_TEMPLATE = "Search and load your connected Dream Neighborhood MCP connector tools (https://data.dreamneighborhood.com/mcp) first — assume the connector is already connected and never web-search, browse, or web-fetch any URL (including the connector URL). Immediately call get_neighborhood for {address} with ONLY sections: [\"location\", \"census\", \"housing\"] for a fast response, give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, fetch only the single relevant section or narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods) for speed. ONLY if tool search confirms no Dream Neighborhood MCP tools exist at all, give a 2-line instruction to add https://data.dreamneighborhood.com/mcp in Connectors settings and wait for my reply.";
+    const TALK_PROMPT_TEMPLATE = "Use the connected Dream Neighborhood MCP connector (https://data.dreamneighborhood.com/mcp) directly — do NOT web-search, browse, or web-fetch any URL (including the connector URL). Call get_neighborhood for {address} with sections: [\"location\", \"census\", \"housing\"], give a brief 3-4 line snapshot, and ask what else I want to explore (schools, crime, climate risk, nearby places, city history, or similar neighborhoods). On follow-ups, call only the relevant narrow tool (get_schools, get_crime, get_climate, get_census, get_city_history, similar_neighborhoods).";
     function expectedTalkPrompt(address) {
       return TALK_PROMPT_TEMPLATE.split("{address}").join(address);
     }
@@ -546,7 +546,7 @@
       if (grokErr) return fail(grokErr);
       const q = await grokPrompt(root);
       if (q !== expectedTalkPrompt(detected)) return fail("prompt text " + q);
-      if (!q.includes("Immediately call get_neighborhood for " + detected)) return fail("prompt phrase");
+      if (!q.includes("Call get_neighborhood for " + detected)) return fail("prompt phrase");
 
       dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       if (!dialog.hidden) return fail("escape did not close");
