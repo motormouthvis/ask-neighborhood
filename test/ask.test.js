@@ -12,6 +12,7 @@ import { clampSize, defaultSize, expandedSize, parseStored, isPhone, PANEL_MIN_W
 process.env.ALLOWED_ORIGINS = "https://homes.example";
 process.env.DN_DATA_API_KEY = "";
 const { default: handler } = await import("../netlify/functions/ask.mjs");
+const { default: suggest } = await import("../netlify/functions/suggest.mjs");
 
 const SECRET = "dn-live-key-should-never-leak";
 const ADDR = "233 Peachtree Street NE, Atlanta, GA 30303";
@@ -61,12 +62,29 @@ test("topic chips keep the original card order in both modes", () => {
   assert.equal(CHIPS_SHOWN, 6);
   const embed = readFileSync(new URL("../embed/ask-embed.js", import.meta.url), "utf8");
   const astro = readFileSync(new URL("../src/components/AskNeighborhood.astro", import.meta.url), "utf8");
-  assert.match(embed, /src\/data\/chips\.js/);
   assert.match(astro, /data\/chips\.js/);
   assert.equal(embed.includes("most-asked"), false);
   assert.equal(astro.includes("most-asked"), false);
-  assert.equal(embed.includes('const TOPIC_IDS = ['), false);
   assert.equal(astro.includes('const TOPIC_IDS = ["summary"'), false);
+  assert.match(embed, /Explore any Address or Neighborhood/);
+  assert.match(embed, /Type a Question or Select/);
+  assert.match(embed, /Talk to your AI/);
+  assert.match(embed, /data-change/);
+  assert.match(embed, /data-compare/);
+  assert.match(embed, /\.dn-chip\.tg \{ display: inline-grid; place-items: center; \}/);
+  assert.match(embed, /data-mode", on \? "clear" : "ask"/);
+  const grok = readFileSync(new URL("../embed/grok-prompt.js", import.meta.url), "utf8");
+  assert.match(grok, /https:\/\/data\.dreamneighborhood\.com\/mcp/);
+  const labels = [
+    "Summary", "Demographics", "Education & employment", "Crime", "City information", "Schools",
+    "Housing & market", "What's nearby", "Walk & bike", "Flood & fire risk", "Similar neighborhoods",
+  ];
+  const chipMap = embed.slice(embed.indexOf('summary: ["Summary"'));
+  const positions = labels.map((label) => chipMap.indexOf(label));
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+  assert.ok(positions.every((n) => n >= 0));
+  assert.match(embed, /walkbike: \["Walk & bike"/);
+  assert.match(embed, /"⚙ Settings"/);
 });
 
 test("bubble uses the street, and a false tooltip is off", () => {
@@ -360,6 +378,11 @@ describe("ask handler", { concurrency: 1 }, () => {
     const walk = await post({ question: "How far is it to walk or bike to everyday places?", address: "11 Peachtree Street NE, Atlanta, GA 30303", topic: "walk" }, { ip: "203.0.113.22" });
     const walkBody = await walk.json();
     assert.deepEqual(walkBody.topics, ["walk"]);
+    const walkBike = await post({ question: "How easy is it to walk or bike to everyday places?", address: "11 Peachtree Street NE, Atlanta, GA 30303", topic: "walkbike" }, { ip: "203.0.113.25" });
+    const walkBikeBody = await walkBike.json();
+    assert.equal(walkBike.status, 200);
+    assert.deepEqual(walkBikeBody.topics, ["walkbike"]);
+    assert.equal(walkBikeBody.answers[0].title, "Walk & bike");
     const walkCard = walkBody.answers[0];
     assert.equal(walkCard.title, "Walk & bike");
     assert.match(walkCard.facts.find((f) => f.label === "Nearest grocery").value, /Market · 0.3 mi/);
@@ -380,6 +403,26 @@ describe("ask handler", { concurrency: 1 }, () => {
     assert.equal((await last.json()).error, "rate_limited");
     assert.equal(n, 0);
   });
+});
+
+test("suggest refuses a disallowed origin and returns empty results for a short query", async () => {
+  process.env.DN_DATA_API_KEY = SECRET;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error("should not fetch"); };
+  const denied = await suggest(new Request("https://ask.example/api/suggest", {
+    method: "POST",
+    headers: { origin: "https://evil.example", "content-type": "application/json" },
+    body: JSON.stringify({ q: "Peachtree" }),
+  }), { ip: "203.0.113.40" });
+  assert.equal(denied.status, 403);
+  const short = await suggest(new Request("https://ask.example/api/suggest", {
+    method: "POST",
+    headers: { origin: "https://homes.example", "content-type": "application/json" },
+    body: JSON.stringify({ q: "P" }),
+  }), { ip: "203.0.113.41" });
+  assert.equal(short.status, 200);
+  assert.deepEqual(await short.json(), { results: [] });
+  assert.equal(calls, 0);
 });
 
 test("readme documents customer setup and both snippets", () => {

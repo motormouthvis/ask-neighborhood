@@ -267,7 +267,7 @@ const SUMMARY_Q = /\bsummar(y|ies|ize|ise)\b|\boverview\b|\bsnapshot\b|\bat a gl
 const HELP_Q = /^(hi|hello|hey|hiya|howdy|yo|sup|hola|good (morning|afternoon|evening)|thanks|thank you|thx|ok|okay|test|testing|help|hmm|hmmm|um|yes|no|cool|great|nice|bye|lol)( there| everyone| bot)?$|\bwhat can (you|i) (do|ask|help)\b|\bhow does this work\b|\bhelp me\b|\bwho are you\b|\bwhat are you\b|\bwhat is this\b(?! (area|place|neighbou?rhood|city|town|home|house|location|address|zip|street|block|community|part)\b)|\bhow do (i|you) use\b|\bwhat do you (do|cover|know about)\b|\bwhat topics\b|\bwhat questions\b|\bwhat (else )?can i ask\b/;
 
 // Briefings a chip may ask for by name (the embed's chips).
-const BRIEFINGS = ["summary", "demographics", "people", "safety", "history", "schools", "market", "amenities", "walk", "risk", "similar", "compare"];
+const BRIEFINGS = ["summary", "demographics", "people", "safety", "history", "schools", "market", "amenities", "walk", "walkbike", "risk", "similar", "compare"];
 
 // Work out what a typed question is asking. Returns
 //   { kind: "religious" | "fh" | "help" | "topics" | "none", topics, labels }
@@ -842,7 +842,8 @@ async function handle(req, context) {
         case "risk": return riskAnswer(nb, nq || q.toLowerCase());
         case "market": return marketAnswer(nb);
         case "amenities": return amenitiesAnswer(nb);
-        case "walk": return walkAnswer(nb);
+        case "walk":
+        case "walkbike": return walkAnswer(nb);
         case "demographics": return demographicsAnswer(nb, hist);
         case "people": return peopleAnswer(nb);
         case "history": return historyAnswer(hist);

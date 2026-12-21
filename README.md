@@ -14,7 +14,8 @@ The Demographics card shows census population, age, English fluency, and the sha
 | --- | --- |
 | `src/components/AskNeighborhood.astro` | The card (Astro component, Tailwind classes) |
 | `netlify/functions/ask.mjs` | Server-side `/api/ask` endpoint (Netlify Function). Routes the question to Dream Neighborhood data API calls and returns the answer. The API key never reaches the browser. |
-| `embed/ask-embed.js` | Embeddable version for any website (one `<script>` tag, Shadow DOM). Pop-up by default; inline with `data-mode="inline"` or a `data-dn-ask` container. `data-show` picks the question box, Talk to Grok, or both |
+| `netlify/functions/suggest.mjs` | Server-side `/api/suggest` endpoint for address autocomplete. The API key never reaches the browser. |
+| `embed/ask-embed.js` | Embeddable version for any website (one `<script>` tag, Shadow DOM). Pop-up by default; inline with `data-mode="inline"` or a `data-dn-ask` container. `data-show` picks the question box, Talk to your AI, or both |
 | `src/pages/index.astro` | Tiny demo page that renders the card |
 | `src/data/properties.js` | Three sample listings. Replace with your own. |
 | `src/components/Icon.astro`, `src/styles/global.css` | Icons and Tailwind theme used by the card |
@@ -44,7 +45,7 @@ See `.env.example`. Placeholders only; never commit a real key.
 | --- | --- | --- |
 | `DN_DATA_API_KEY` | yes | Your Dream Neighborhood data API key. Server-side only. Never put it in the browser, a page, or a URL. Without it `/api/ask` says the site isn't connected yet. |
 | `DN_DATA_API_BASE` | no | Override the data API base URL (default `https://data.dreamneighborhood.com/api/v1`). |
-| `ALLOWED_ORIGINS` | yes, for other sites | Comma-separated browser origins allowed to call `/api/ask` (the sites that embed `ask.js`, including `https://`). The site you deployed this project to is always allowed. A request with no `Origin` is refused. |
+| `ALLOWED_ORIGINS` | yes, for other sites | Comma-separated browser origins allowed to call `/api/ask` and `/api/suggest` (the sites that embed `ask.js`, including `https://`). The site you deployed this project to is always allowed. A request with no `Origin` is refused. |
 
 ## Put it on a customer's site
 
@@ -61,11 +62,11 @@ This is open-source code a Dream Neighborhood customer runs on their own site, w
 
 ## Embed it on any website
 
-The built file is `https://YOUR-SITE.example/embed/ask.js` (the `ask.js` that `npm run build` writes). It calls `/api/ask` on that same origin. Styles live in a Shadow DOM, so the host page can't restyle the box and the box can't restyle the host page.
+The built file is `https://YOUR-SITE.example/embed/ask.js` (the `ask.js` that `npm run build` writes). It calls `/api/ask` and `/api/suggest` on that same origin. Styles live in a Shadow DOM, so the host page can't restyle the box and the box can't restyle the host page.
 
 ### Pop-up (default)
 
-A plain script tag shows an **Ask about the neighborhood** button fixed to the corner (it shortens to **Ask** on a narrow phone). A speech bubble next to it reads “Ask about the neighborhood around” the listing’s street. It shows on load, a small X dismisses it for the rest of the browser session, and it comes back on hover. Clicking the button opens a panel with the ask box and **Talk to Grok**. On a desktop the panel starts large enough to read, and the buyer can drag the top and left edges or the top-left corner to resize it. The size is remembered in this browser. An expand button in the header toggles a large size. On a phone the panel is full screen and does not resize. Escape, the header X, or the launcher again closes it. The X stays in the header.
+A plain script tag shows an **Ask about the neighborhood** button fixed to the corner (it shortens to **Ask** on a narrow phone). A speech bubble next to it reads “Ask about the neighborhood around” the listing’s street. It shows on load, a small X dismisses it for the rest of the browser session, and it comes back on hover. Clicking the button opens a panel headed **Explore any Address or Neighborhood**, with **Change** and **Compare**, the tabs **Type a Question or Select** and **Talk to your AI**, the topic chips, and **Settings**. On a desktop the panel starts large enough to read, and the buyer can drag the top and left edges or the top-left corner to resize it. The size is remembered in this browser. An expand button in the header toggles a large size. On a phone the panel is full screen and does not resize. Escape, the header X, or the launcher again closes it. The X stays in the header.
 
 ```html
 <script src="https://YOUR-SITE.example/embed/ask.js" async></script>
@@ -96,13 +97,13 @@ or place a container where the box should sit. A container is inline unless the 
 
 ### Which experiences
 
-`data-show` chooses the question box, Talk to Grok, or both. Set it on the script tag or on `[data-dn-ask]`. The script tag wins when both are set. The default is both.
+`data-show` chooses the question box, Talk to your AI, or both. Set it on the script tag or on `[data-dn-ask]`. The script tag wins when both are set. The default is both.
 
 | Value | What the buyer sees |
 | --- | --- |
 | `ask` | The neighborhood question box |
-| `talk` | The address and the Talk to Grok button. A detected or typed address is still required. |
-| `ask,talk` | Both. This is the default. |
+| `talk` | The address and Talk to your AI. A detected or typed address is still required. |
+| `ask,talk` | Both, with the two tabs. This is the default. |
 
 Spaces around the comma are fine, and `talk,ask` is the same as `ask,talk`. A name the embed doesn't know (`voice`, `ask,voice`) shows both.
 
@@ -127,11 +128,13 @@ Spaces around the comma are fine, and `talk,ask` is the same as `ask,talk`. A na
 <script src="https://YOUR-SITE.example/embed/ask.js" async></script>
 ```
 
-### Address, Talk to Grok, and other options
+### Address, Talk to your AI, and other options
 
 The embed reads the listing address from the host page with Dream Neighborhood's address detector (v7). **That detector is not part of this repository and is not covered by its license.** `npm run build` downloads it from its public publication (`https://app.dreamneighborhood.com/explorer/address-detector/`) into `vendor/` (git-ignored) and checks pinned SHA-256 digests. `data-address` is an optional override. If nothing is found, the pop-up still opens and asks the buyer to type an address. It does not show a broken box.
 
-**Talk to Grok** opens `https://grok.com/` with a prompt that always includes the connector URL `https://data.dreamneighborhood.com/mcp`, then tells Grok to ask the user what it can tell them about the listing's address. The buyer's own Grok account needs that connector. The button is hidden until there is an address. See [Voice mode via LLM app](#voice-mode-via-llm-app) for what that link does and does not do.
+The chips are Summary, Demographics, Education & employment, Crime, City information, Schools, Housing & market, What's nearby, Walk & bike, Flood & fire risk, and Similar neighborhoods, then Settings. Clicking a chip or Settings swaps that chip's label in place to **Clear**. Clicking Clear clears the answer or closes Settings and restores the label. A typed question puts Clear in the Summary slot.
+
+**Talk to your AI** opens Grok, ChatGPT, Claude, or Gemini. The Grok prompt always includes the connector URL `https://data.dreamneighborhood.com/mcp`, then tells Grok to ask the user what it can tell them about the listing's address. The buyer's own Grok account needs that connector. An address is required first. See [Voice mode via LLM app](#voice-mode-via-llm-app) for what that link does and does not do.
 
 Other options on the script tag or the container (all default on; `"false"`, `"0"`, `"no"` or `"off"` turn one off):
 
@@ -186,7 +189,7 @@ Copy the `<section data-dn-voice ...>` block from `examples/voice-mode/index.htm
 <script src="/path/to/voice-buttons.js" defer><\/script>
 ```
 
-The script swaps each button's link for a question about that address. **Talk to Grok** always includes the connector URL `https://data.dreamneighborhood.com/mcp`, then tells Grok to ask the user what it can tell them about the listing's address. The ChatGPT button still fills in a short neutral overview (schools, crime statistics, flood and fire risk, commute, prices). Don't steer with words like "safe" or "good for families", or ask about who lives in an area. The same Grok prompt is what the embed's Talk to Grok button sends.
+The script swaps each button's link for a question about that address. **Talk to Grok** always includes the connector URL `https://data.dreamneighborhood.com/mcp`, then tells Grok to ask the user what it can tell them about the listing's address. The ChatGPT button still fills in a short neutral overview (schools, crime statistics, flood and fire risk, commute, prices). Don't steer with words like "safe" or "good for families", or ask about who lives in an area. The same Grok prompt is what the embed's Grok tile sends.
 
 **Attribution:** the code is plain MIT. Separately, under the Dream Neighborhood API agreement, the "Powered by Dream Neighborhood™" line must stay visible wherever the data is used, so keep it with the buttons.
 
